@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.env
+storage/
+backups/
+private/
+*.pdf
+!test/fixtures/*.pdf

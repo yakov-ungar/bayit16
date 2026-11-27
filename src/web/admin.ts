@@ -1,0 +1,325 @@
+import type { Express, Request } from 'express';
+import { pool, q, one, tx } from '../lib/db.js';
+import { fmtDate, fmtDateTime, today, monthStart, monthLabel, addMonths, isIsoDate } from '../lib/clock.js';
+import { parseShekels } from '../lib/money.js';
+import { UserError } from '../lib/errors.js';
+import { adminLogin, createSession, revokeSession } from '../services/auth.js';
+import {
+  apartmentStatus, openCharges, suggestAllocation, recordPayment, cancelPayment, allocate, reverseAllocation, applyCredit,
+  createCharge, voidCharge, createDebtPlan, cancelDebtPlan, setTerms, KIND_LABEL, METHOD_LABEL, SOURCE_LABEL, paymentUnallocated, Method,
+} from '../services/ledger.js';
+import { monthSummary } from '../services/reports.js';
+import { createApartment, updateApartment, archiveApartment, addResident, updateResident } from '../services/apartments.js';
+import { addAlias, removeAlias } from '../services/imports.js';
+import { createAssessment } from '../services/billing.js';
+import { page, html, raw, csrf, money, table, field, tag, options, empty, Raw } from './html.js';
+import { action, setFlash, SESSION_COOKIE, cookieOpts } from './app.js';
+import { requireAdmin, actorOf, intParam } from './guards.js';
+import { planBlock } from './resident.js';
+import { adminRoutes2 } from './admin2.js';
+
+export const shekels = (v: unknown, label = 'סכום') => {
+  const a = parseShekels(v);
+  if (a === null || a <= 0) throw new UserError(`${label} לא תקין`);
+  return a;
+};
+export const reqDate = (v: unknown, label = 'תאריך') => { if (!isIsoDate(v)) throw new UserError(`${label} לא תקין`); return v as string; };
+const toInput = (agorot: number) => (agorot / 100).toFixed(2);
+const METHODS: [string, string][] = Object.entries(METHOD_LABEL);
+
+function statusTag(s: any) {
+  if (s.overdue > 0) return tag(`בפיגור ${(s.overdue / 100).toLocaleString('en-US')}₪`, 'red');
+  if (s.plan && !s.plan.completed) return tag('עומד בהסדר', 'green');
+  return tag('מעודכן', 'green');
+}
+
+export function adminRoutes(app: Express) {
+  // ------------------------------------------------------------ login
+  app.get('/admin/login', (req, res) => {
+    if (req.session?.userType === 'admin') return res.redirect(303, '/admin');
+    res.send(page(req, 'כניסת מנהל', html`<div class="card"><h1>כניסת מנהל הוועד</h1>
+      <form method="post" action="/admin/login" class="stack" autocomplete="off">${csrf(req)}
+      ${field('דוא״ל', html`<input type="email" name="email" required autocomplete="username">`)}
+      ${field('סיסמה', html`<input type="password" name="password" required autocomplete="current-password">`)}
+      <button class="primary">כניסה</button></form><p><a href="/login">כניסת דיירים</a></p></div>`, { bare: true }));
+  });
+  app.post('/admin/login', async (req, res, next) => {
+    try {
+      const id = await adminLogin(String(req.body.email || ''), String(req.body.password || ''), req.ip || 'unknown');
+      if (!id) { setFlash(res, { err: 'פרטי הכניסה שגויים, או שבוצעו יותר מדי ניסיונות. נסו שוב בעוד מספר דקות.' }); return res.redirect(303, '/admin/login'); }
+      const { token } = await createSession('admin', id);
+      res.cookie(SESSION_COOKIE, token, cookieOpts());
+      res.redirect(303, '/admin');
+    } catch (e) { next(e); }
+  });
+  app.post('/admin/logout', async (req, res) => {
+    await revokeSession(req.cookies?.[SESSION_COOKIE]);
+    res.clearCookie(SESSION_COOKIE, cookieOpts());
+    res.set('Clear-Site-Data', '"cache", "cookies", "storage"');
+    res.redirect(303, '/admin/login');
+  });
+
+  app.use('/admin', requireAdmin);
+
+  // ------------------------------------------------------------ dashboard
+  app.get('/admin', async (req, res, next) => {
+    try {
+      const month = /^\d{4}-\d{2}$/.test(String(req.query.month)) ? `${req.query.month}-01` : monthStart(today());
+      const s = await monthSummary(pool, month);
+      const months = Array.from({ length: 14 }, (_, i) => addMonths(monthStart(today()), -i));
+      const tickets = (await one(pool, `SELECT count(*)::int n FROM tickets WHERE status IN ('new','in_progress')`))!.n;
+      const staged = (await one(pool, `SELECT count(*)::int n FROM import_rows WHERE status IN ('staged','deferred')`))!.n;
+      const failedMail = (await one(pool, `SELECT count(*)::int n FROM email_outbox WHERE status='failed'`))!.n;
+      res.send(page(req, 'סקירה כללית', html`
+        <div class="heading"><div><h1>סקירה כללית</h1><p>${monthLabel(month)} · נתונים נכון ל-${fmtDate(s.asOf)}</p></div>
+        <form method="get" class="actions"><label class="field">חודש<select name="month">${options(months.map((m) => [m.slice(0, 7), monthLabel(m)]), month.slice(0, 7))}</select></label><button>הצגה</button></form></div>
+        <div class="kpis">
+          <div class="card metric featured"><span>נגבה בחודש (ברוטו)</span><strong>${money(s.gross)}</strong><span>${s.paymentsCount} תשלומים · ${s.bySource.map((b: any) => `${SOURCE_LABEL[b.source as keyof typeof SOURCE_LABEL]} ${(b.s / 100).toLocaleString('en-US')}₪`).join(' · ')}</span></div>
+          <div class="card metric"><span>הוצאות בחודש</span><strong>${money(s.expenses)}</strong><span><a href="/admin/expenses?from=${s.from}&to=${s.to}">פירוט</a></span></div>
+          <div class="card metric"><span>יתרה בפיגור</span><strong>${money(s.overdueTotal)}</strong><span>${s.overdueCount} דירות בפיגור</span></div>
+          <div class="card metric"><span>דירות מעודכנות</span><strong>${s.currentCount}</strong><span>מתוכן ${s.planCurrent} עומדות בהסדר</span></div>
+        </div>
+        ${(tickets || staged || failedMail) ? html`<div class="card"><h2>משימות פתוחות</h2><ul>
+          ${staged ? html`<li><a href="/admin/imports">${staged} שורות דוח ממתינות לבדיקה</a></li>` : ''}
+          ${tickets ? html`<li><a href="/admin/tickets">${tickets} פניות פתוחות</a></li>` : ''}
+          ${failedMail ? html`<li><a href="/admin/reminders">${failedMail} הודעות דוא״ל נכשלו</a></li>` : ''}</ul></div>` : ''}
+        <div class="card"><h2>מצב הדירות</h2>${table(['דירה', 'משפחה', 'גבייה', 'דמי ועד החודש', ['שולם בחודש', 'num'], ['חיובים מיוחדים פתוחים', 'num'], ['יתרת הסדר', 'num'], ['בפיגור', 'num'], ['זכות', 'num'], 'מצב'],
+          s.apartments.map((a: any) => html`<tr><td><a href="/admin/apartments/${a.id}">${a.number}</a></td><td>${a.family_name}</td><td>${a.mode === 'automatic' ? 'אוטומטית' : 'ידנית'}</td>
+          <td>${a.status.currentMonthDues ? (a.status.currentMonthDues.open === 0 ? tag('שולם', 'green') : money(a.status.currentMonthDues.open)) : '—'}</td>
+          <td class="num">${money(a.paidMonth)}</td><td class="num">${money(a.special)}</td><td class="num">${a.status.plan ? money(a.status.plan.remainingPrincipal) : '—'}</td>
+          <td class="num">${money(a.status.overdue)}</td><td class="num">${money(a.status.credit)}</td><td>${statusTag(a.status)}</td></tr>`), 'עדיין לא הוגדרו דירות')}</div>`));
+    } catch (e) { next(e); }
+  });
+
+  // ------------------------------------------------------------ apartments
+  app.get('/admin/apartments', async (req, res, next) => {
+    try {
+      const showArchived = req.query.archived === '1';
+      const apts = await q(pool, `SELECT a.*, (SELECT count(*)::int FROM residents r WHERE r.apartment_id=a.id AND (r.occupancy_end IS NULL OR r.occupancy_end >= $1)) AS residents
+          FROM apartments a WHERE ${showArchived ? 'a.archived_at IS NOT NULL' : 'a.archived_at IS NULL'} ORDER BY length(a.number), a.number`, [today()]);
+      const b = await one(pool, 'SELECT * FROM building WHERE id=1');
+      res.send(page(req, 'דירות ודיירים', html`<div class="heading"><div><h1>דירות ודיירים</h1><p>${apts.length} דירות ${showArchived ? 'בארכיון' : 'פעילות'} · <a href="?archived=${showArchived ? '0' : '1'}">${showArchived ? 'לדירות פעילות' : 'לארכיון'}</a></p></div></div>
+        ${table(['דירה', 'קומה', 'משפחה', 'דיירים פעילים', 'הערות'], apts.map((a) => html`<tr><td><a href="/admin/apartments/${a.id}">${a.number}</a></td><td>${a.floor || ''}</td><td>${a.family_name}</td><td>${a.residents}</td><td>${a.notes || ''}</td></tr>`), 'אין דירות')}
+        <details class="card" ${apts.length ? '' : raw('open')}><summary>הוספת דירה</summary><form method="post" action="/admin/apartments" class="stack">${csrf(req)}<div class="fields">
+          ${field('מספר דירה', html`<input name="number" required maxlength="6">`)}${field('קומה', html`<input name="floor" maxlength="6">`)}${field('שם משפחה לתצוגה', html`<input name="familyName" required maxlength="60">`)}
+          ${field('חודש תחילת חיוב', html`<input type="month" name="billingStart" required value="${today().slice(0, 7)}">`)}
+          ${field('דמי ועד חודשיים (₪)', html`<input name="fee" inputmode="decimal" value="${toInput(b.default_fee)}">`)}${field('יום תשלום בחודש', html`<input type="number" min="1" max="28" name="dueDay" value="${b.default_due_day}">`)}
+          ${field('שיטת גבייה', html`<select name="mode">${options([['manual', 'ידנית – פתוח עד רישום'], ['automatic', 'הסדר אוטומטי (הו"ק/אשראי)']], b.default_mode)}</select>`)}</div>
+          ${field('הערות', html`<input name="notes" maxlength="200">`)}<div class="actions"><button class="primary">הוספת דירה</button></div></form></details>`));
+    } catch (e) { next(e); }
+  });
+  app.post('/admin/apartments', action(async (req) => {
+    const id = await createApartment(actorOf(req), { number: String(req.body.number || ''), floor: req.body.floor, familyName: String(req.body.familyName || ''),
+      billingStart: `${req.body.billingStart}-01`, fee: parseShekels(req.body.fee) ?? undefined, dueDay: Number(req.body.dueDay) || undefined, mode: req.body.mode === 'automatic' ? 'automatic' : 'manual', notes: req.body.notes });
+    return `/admin/apartments/${id}`;
+  }));
+
+  app.get('/admin/apartments/:id', async (req, res, next) => {
+    try {
+      const id = intParam(req.params.id);
+      const a = await one(pool, 'SELECT * FROM apartments WHERE id=$1', [id]);
+      if (!a) return res.status(404).send(page(req, 'לא נמצא', html`<h1>הדירה לא נמצאה</h1>`));
+      const st = await apartmentStatus(pool, id);
+      const residents = await q(pool, 'SELECT * FROM residents WHERE apartment_id=$1 ORDER BY (occupancy_end IS NOT NULL), id', [id]);
+      const terms = await q(pool, 'SELECT * FROM apartment_terms WHERE apartment_id=$1 ORDER BY effective_month DESC', [id]);
+      const charges = await q(pool, `SELECT c.*, c.amount - COALESCE((SELECT sum(x.amount) FROM allocations x WHERE x.charge_id=c.id AND x.reversed_at IS NULL),0) AS open,
+          (SELECT p.id FROM debt_plan_charges d JOIN debt_plans p ON p.id=d.plan_id WHERE d.charge_id=c.id AND p.canceled_at IS NULL LIMIT 1) AS plan_id
+          FROM charges c WHERE c.apartment_id=$1 ORDER BY c.due_date DESC, c.id DESC`, [id]);
+      const pays = await q(pool, `SELECT p.*, r.id AS receipt_id, r.number AS receipt_number, r.canceled_at AS receipt_canceled,
+          (SELECT ir.batch_id FROM import_rows ir WHERE ir.payment_id=p.id AND ir.status IN ('linked','posted') LIMIT 1) AS import_batch,
+          p.amount - COALESCE((SELECT sum(x.amount) FROM allocations x WHERE x.payment_id=p.id AND x.reversed_at IS NULL),0) AS free
+          FROM payments p LEFT JOIN receipts r ON r.payment_id=p.id WHERE p.apartment_id=$1 ORDER BY p.payment_date DESC, p.id DESC`, [id]);
+      const allocs = await q(pool, `SELECT x.*, c.description FROM allocations x JOIN charges c ON c.id=x.charge_id JOIN payments p ON p.id=x.payment_id WHERE p.apartment_id=$1 ORDER BY x.id`, [id]);
+      const aliases = await q(pool, 'SELECT * FROM payer_aliases WHERE apartment_id=$1 AND removed_at IS NULL ORDER BY alias', [id]);
+      const openList = charges.filter((c) => !c.voided_at && c.open > 0);
+      const plans = await q(pool, 'SELECT * FROM debt_plans WHERE apartment_id=$1 ORDER BY id DESC', [id]);
+      const log = await q(pool, `SELECT * FROM audit_log WHERE (entity='apartment' AND entity_id=$1) OR (entity='payment' AND entity_id IN (SELECT id::text FROM payments WHERE apartment_id=$2)) ORDER BY id DESC LIMIT 40`, [String(id), id]);
+      const t0 = terms[0];
+      res.send(page(req, `דירה ${a.number}`, html`
+        <div class="heading"><div><h1>דירה ${a.number} · משפחת ${a.family_name} ${a.archived_at ? tag('בארכיון', 'gray') : ''}</h1><p>${statusTag(st)} · גבייה ${t0?.collection_mode === 'automatic' ? 'אוטומטית' : 'ידנית'} · ${t0 ? html`${money(t0.monthly_fee)} ב-${t0.due_day} לחודש` : ''}</p></div>
+          <div class="actions"><a class="btn primary" href="/admin/apartments/${id}/pay">רישום תשלום</a><a class="btn" href="#plan">הסדר חוב</a></div></div>
+        <div class="kpis">
+          <div class="card metric featured"><span>יתרה בפיגור</span><strong>${money(st.overdue)}</strong><span>כולל תשלומי הסדר שמועדם עבר</span></div>
+          <div class="card metric"><span>לתשלום היום</span><strong>${money(st.dueToday)}</strong></div>
+          <div class="card metric"><span>חיובים עתידיים / הסדר עתידי</span><strong>${money(st.upcoming + st.planFuture)}</strong><span>לא נחשבים פיגור</span></div>
+          <div class="card metric"><span>זכות לא משויכת</span><strong>${money(st.credit)}</strong>${st.credit > 0 ? html`<form method="post" action="/admin/apartments/${id}/apply-credit" class="inline">${csrf(req)}<button class="link">קיזוז מחיובים פתוחים שמועדם הגיע</button></form>` : ''}</div>
+        </div>
+        ${planBlock(st.plan)}
+        <div class="card"><h2>חיובים</h2>${table(['#', 'תיאור', 'סוג', 'מועד', ['סכום', 'num'], ['פתוח', 'num'], 'מצב', ''], charges.map((c) => html`<tr>
+          <td>${c.id}</td><td>${c.description}${c.notes ? html`<br><small class="muted">${c.notes}</small>` : ''}</td><td>${KIND_LABEL[c.kind]}</td><td>${fmtDate(c.due_date)}</td><td class="num">${money(c.amount)}</td><td class="num">${c.voided_at ? '—' : money(c.open)}</td>
+          <td>${c.voided_at ? tag(`בוטל: ${c.void_reason}`, 'gray') : c.open === 0 ? tag('שולם', 'green') : c.plan_id ? tag('בהסדר', 'violet') : c.due_date < today() ? tag('בפיגור', 'red') : c.due_date === today() ? tag('היום', 'amber') : tag('עתידי', 'gray')}</td>
+          <td>${!c.voided_at && c.open === c.amount && !c.plan_id ? html`<form method="post" action="/admin/charges/${c.id}/void" class="inline" data-confirm="לבטל את החיוב? הוא יישאר בהיסטוריה כמבוטל.">${csrf(req)}<input name="reason" required placeholder="סיבת ביטול" maxlength="120"> <button class="danger">ביטול חיוב</button></form>` : ''}</td></tr>`), 'אין חיובים')}
+          <details><summary>הוספת חיוב ליתרת פתיחה / חיוב אחר</summary><form method="post" action="/admin/apartments/${id}/charges" class="stack">${csrf(req)}<div class="fields">
+            ${field('סוג', html`<select name="kind">${options([['opening', 'יתרת פתיחה (חוב היסטורי)'], ['other', 'חיוב אחר']])}</select>`)}${field('תיאור', html`<input name="description" required maxlength="120" value="חוב קודם (יתרת פתיחה)">`)}
+            ${field('סכום (₪)', html`<input name="amount" required inputmode="decimal">`)}${field('מועד תשלום', html`<input type="date" name="dueDate" required value="${today()}">`)}</div>
+            ${field('תיעוד / מקור הנתון', html`<input name="notes" maxlength="300" placeholder="לדוגמה: לפי דף חשבון הוועד הקודם מיום ...">`, 'חובה ליתרת פתיחה – כדי שיהיה ברור מאין הגיע החוב')}<div class="actions"><button class="primary">הוספה</button></div></form></details></div>
+
+        <div class="card"><h2>תשלומים</h2>${table(['#', 'תאריך', ['סכום', 'num'], 'מקור / אמצעי', 'שיוך', 'קבלה', ''], pays.map((p) => {
+          const pa = allocs.filter((x) => x.payment_id === p.id);
+          return html`<tr><td>${p.id}</td><td>${fmtDate(p.payment_date)}<br><small class="muted">נרשם ${fmtDate(p.posted_on)}</small></td><td class="num">${money(p.amount)}</td>
+          <td>${SOURCE_LABEL[p.source as keyof typeof SOURCE_LABEL]} · ${METHOD_LABEL[p.method as keyof typeof METHOD_LABEL]}${p.payer_name ? html`<br><small>${p.payer_name}</small>` : ''}${p.import_batch ? html`<br><a href="/admin/imports/${p.import_batch}">מאושר מדוח #${p.import_batch}</a>` : ''}${p.replaces_payment_id ? html`<br><small>מחליף תשלום #${p.replaces_payment_id}</small>` : ''}
+            ${p.status === 'canceled' ? html`<br>${tag('לא שולם', 'red')} <small>${p.cancel_reason} · ${fmtDate(p.canceled_on)}</small>` : ''}</td>
+          <td><ul class="evidence">${pa.map((x) => html`<li>${x.description}: ${money(x.amount)}${x.reversed_at ? html` ${tag('בוטל', 'gray')} <small>${x.reverse_reason}</small>` : html` <form method="post" action="/admin/allocations/${x.id}/reverse" class="inline" data-confirm="לבטל את השיוך? הסכום יחזור להיות זכות.">${csrf(req)}<input type="hidden" name="reason" value="תיקון שיוך"><button class="link">ביטול שיוך</button></form>`}${x.note ? html` <small>(${x.note})</small>` : ''}</li>`)}
+            ${p.status === 'active' && p.free > 0 ? html`<li>${tag(`זכות ${(p.free / 100).toFixed(2)}₪`, 'violet')}${openList.length ? html` <form method="post" action="/admin/payments/${p.id}/allocate" class="inline">${csrf(req)}<select name="chargeId">${options(openList.map((c) => [String(c.id), `${c.description} (${(c.open / 100).toFixed(2)}₪)`]))}</select> <input name="amount" size="6" inputmode="decimal" value="${toInput(Math.min(p.free, openList[0].open))}"> <button>שיוך</button></form>` : ''}</li>` : ''}</ul></td>
+          <td>${p.receipt_id ? html`<a href="/receipts/${p.receipt_id}.pdf" target="_blank" rel="noopener">${p.receipt_number}</a>${p.receipt_canceled ? html` ${tag('מבוטלת', 'red')}` : ''}` : ''}</td>
+          <td>${p.status === 'active' ? html`<form method="post" action="/admin/payments/${p.id}/cancel" class="stack" data-confirm="לסמן שהתשלום לא התקבל? השיוכים יבוטלו, הקבלה תסומן כמבוטלת, והחיובים יחזרו להיות פתוחים.">${csrf(req)}<input name="reason" required maxlength="160" placeholder="סיבה (חובה)"><button class="danger">לא שולם</button></form>`
+            : html`<a class="btn" href="/admin/apartments/${id}/pay?replaces=${p.id}&amount=${toInput(p.amount)}">רישום תשלום חלופי</a>`}</td></tr>`;
+        }), 'עדיין לא נרשמו תשלומים')}</div>
+
+        <div class="card" id="plan"><h2>הסדרי חוב</h2>${plans.length ? table(['#', 'הסדר', 'נוצר', ['קרן', 'num'], ['תשלום', 'num'], 'גבייה', 'מצב', ''], plans.map((p) => html`<tr><td>${p.id}</td><td>${p.title}</td><td>${fmtDate(p.created_on)}</td><td class="num">${money(p.original_principal)}</td><td class="num">${money(p.installment_amount)} × ${p.installments_count}</td><td>${p.collection_mode === 'automatic' ? 'אוטומטית' : 'ידנית'}</td>
+          <td>${p.canceled_at ? tag(`בוטל: ${p.cancel_reason}`, 'gray') : tag('פעיל', 'green')}</td><td>${!p.canceled_at ? html`<form method="post" action="/admin/plans/${p.id}/cancel" class="inline" data-confirm="לבטל את ההסדר? החיובים יחזרו להיחשב לפי מועדם המקורי.">${csrf(req)}<input name="reason" required placeholder="סיבה"> <button class="danger">ביטול</button></form>` : ''}</td></tr>`)) : ''}
+          ${openList.filter((c) => !c.plan_id).length ? html`<details ${plans.length ? '' : raw('open')}><summary>יצירת הסדר חוב לחיובים קיימים</summary><form method="post" action="/admin/apartments/${id}/plans" class="stack">${csrf(req)}
+            <p>ההסדר פורס מחדש חוב שכבר רשום – הקרן אינה נרשמת פעמיים. לחוב היסטורי שאינו רשום יש להוסיף קודם "יתרת פתיחה".</p>
+            <fieldset style="border:0;padding:0"><legend>חיובים בהסדר</legend>${openList.filter((c) => !c.plan_id && c.kind !== 'dues' || (c.kind === 'dues' && c.due_date < today() && !c.plan_id)).map((c) => html`<label class="check"><input type="checkbox" name="chargeIds" value="${c.id}" ${c.kind === 'opening' ? raw('checked') : ''}> ${c.description} · ${money(c.open)} · ${fmtDate(c.due_date)}</label>`)}</fieldset>
+            <div class="fields">${field('שם ההסדר', html`<input name="title" value="הסדר חוב" maxlength="80">`)}${field('תשלום חודשי (₪)', html`<input name="installment" required inputmode="decimal">`)}
+            ${field('מועד תשלום ראשון', html`<input type="date" name="firstDue" required value="${today()}">`)}${field('גבייה', html`<select name="mode">${options([['automatic', 'יחד עם ההסדר האוטומטי'], ['manual', 'ידנית']], t0?.collection_mode)}</select>`)}</div>
+            ${field('הערות', html`<input name="notes" maxlength="200">`)}<div class="actions"><button class="primary">יצירת הסדר</button></div></form></details>` : (!plans.length ? empty('אין חיובים פתוחים להסדר') : '')}</div>
+
+        <div class="grid2">
+          <div class="card"><h2>דיירים</h2>${residents.map((r) => html`<details class="card"><summary>${r.full_name} ${r.occupancy_end && r.occupancy_end < today() ? tag('עזב/ה', 'gray') : tag('פעיל/ה', 'green')} ${!r.email ? tag('אין דוא״ל', 'amber') : ''}</summary>
+            ${residentForm(req, `/admin/residents/${r.id}`, r)}</details>`)}
+            ${residents.length ? '' : empty('אין דיירים רשומים')}
+            <details><summary>הוספת דייר</summary>${residentForm(req, `/admin/apartments/${id}/residents`, null)}</details></div>
+          <div class="card"><h2>תנאי חיוב</h2>${table(['מחודש', ['דמי ועד', 'num'], 'יום תשלום', 'גבייה'], terms.map((t) => html`<tr><td>${monthLabel(t.effective_month)}</td><td class="num">${money(t.monthly_fee)}</td><td>${t.due_day}</td><td>${t.collection_mode === 'automatic' ? 'אוטומטית' : 'ידנית'}</td></tr>`))}
+            <details><summary>שינוי תנאים מחודש מסוים</summary><form method="post" action="/admin/apartments/${id}/terms" class="stack">${csrf(req)}<div class="fields">
+              ${field('החל מחודש', html`<input type="month" name="month" required value="${addMonths(monthStart(today()), 1).slice(0, 7)}">`)}${field('דמי ועד (₪)', html`<input name="fee" required inputmode="decimal" value="${t0 ? toInput(t0.monthly_fee) : ''}">`)}
+              ${field('יום תשלום', html`<input type="number" name="dueDay" min="1" max="28" required value="${t0?.due_day ?? 10}">`)}${field('גבייה', html`<select name="mode">${options([['manual', 'ידנית'], ['automatic', 'אוטומטית']], t0?.collection_mode)}</select>`)}</div>
+              <p class="muted">השינוי חל על חיובים שייווצרו מהחודש שנבחר. חיובים קיימים אינם משתנים.</p><button class="primary">שמירת תנאים</button></form></details>
+            <h3 style="margin-top:1rem">שמות משלם מאושרים</h3><p class="muted">שם שמופיע בדוחות הגבייה (קרוב משפחה, שם משפחה אחר) ושייך לדירה זו.</p>
+            <ul>${aliases.map((al) => html`<li>${al.alias}${al.note ? html` <small class="muted">(${al.note})</small>` : ''} <form method="post" action="/admin/aliases/${al.id}/remove" class="inline">${csrf(req)}<button class="link">הסרה</button></form></li>`)}</ul>
+            <form method="post" action="/admin/apartments/${id}/aliases" class="actions">${csrf(req)}<input name="alias" required placeholder="שם כפי שמופיע בדוח" maxlength="80"><input name="note" placeholder="הערה" maxlength="80"><button>הוספה</button></form>
+            <h3 style="margin-top:1rem">פרטי הדירה</h3><form method="post" action="/admin/apartments/${id}" class="stack">${csrf(req)}<div class="fields">${field('מספר', html`<input name="number" required value="${a.number}">`)}${field('קומה', html`<input name="floor" value="${a.floor || ''}">`)}${field('משפחה', html`<input name="familyName" required value="${a.family_name}">`)}</div>${field('הערות', html`<input name="notes" value="${a.notes || ''}">`)}<button>שמירה</button></form>
+            ${!a.archived_at ? html`<form method="post" action="/admin/apartments/${id}/archive" class="actions" style="margin-top:.8rem" data-confirm="להעביר את הדירה לארכיון? החיוב החודשי והכניסה לדיירים ייפסקו. ההיסטוריה נשמרת.">${csrf(req)}<input name="reason" required placeholder="סיבה" maxlength="120"><button class="danger">העברה לארכיון</button></form>` : ''}</div></div>
+        <details class="card"><summary>יומן פעולות לדירה</summary>${table(['מתי', 'פעולה', 'מי', 'פרטים'], log.map((l) => html`<tr><td>${fmtDateTime(l.at)}</td><td>${l.action}</td><td>${l.actor_type}${l.actor_id ? ` #${l.actor_id}` : ''}</td><td><small>${JSON.stringify(l.details).slice(0, 200)}</small></td></tr>`))}</details>`));
+    } catch (e) { next(e); }
+  });
+
+  app.post('/admin/apartments/:id', action(async (req) => {
+    await updateApartment(actorOf(req), intParam(req.params.id), { number: String(req.body.number || ''), floor: req.body.floor, familyName: String(req.body.familyName || ''), notes: req.body.notes });
+  }));
+  app.post('/admin/apartments/:id/archive', action(async (req) => { await archiveApartment(actorOf(req), intParam(req.params.id), String(req.body.reason || '')); return '/admin/apartments'; }));
+  app.post('/admin/apartments/:id/terms', action(async (req) => {
+    const fee = parseShekels(req.body.fee); if (fee === null || fee < 0) throw new UserError('סכום לא תקין');
+    const dueDay = Number(req.body.dueDay); if (!(dueDay >= 1 && dueDay <= 28)) throw new UserError('יום תשלום בין 1 ל-28');
+    await setTerms(pool, actorOf(req), intParam(req.params.id), { effective_month: `${req.body.month}-01`, monthly_fee: fee, due_day: dueDay, collection_mode: req.body.mode === 'automatic' ? 'automatic' : 'manual' });
+  }));
+  const resInput = (b: any) => ({ fullName: String(b.fullName || ''), email: b.email, phone: b.phone, receiveReminders: b.receiveReminders === 'on', occupancyStart: String(b.occupancyStart || ''),
+    occupancyEnd: b.occupancyEnd || null, historyFrom: b.historyMode === 'all' ? null : b.historyMode === 'from_start' ? String(b.occupancyStart || '') : (b.historyFrom || null) });
+  app.post('/admin/apartments/:id/residents', action(async (req) => { await addResident(actorOf(req), intParam(req.params.id), resInput(req.body)); }));
+  app.post('/admin/residents/:rid', action(async (req) => { await updateResident(actorOf(req), intParam(req.params.rid), resInput(req.body)); }));
+  app.post('/admin/apartments/:id/charges', action(async (req) => {
+    const kind = req.body.kind === 'other' ? 'other' : 'opening';
+    if (kind === 'opening' && !String(req.body.notes || '').trim()) throw new UserError('ליתרת פתיחה יש לתעד את מקור הנתון');
+    await tx((c) => createCharge(c, actorOf(req), { apartmentId: intParam(req.params.id), kind, description: String(req.body.description || '').trim() || 'חיוב', amount: shekels(req.body.amount), dueDate: reqDate(req.body.dueDate), notes: req.body.notes || null }));
+  }));
+  app.post('/admin/charges/:cid/void', action(async (req) => { await tx((c) => voidCharge(c, actorOf(req), intParam(req.params.cid), String(req.body.reason || ''))); }));
+  app.post('/admin/apartments/:id/apply-credit', action(async (req, res) => {
+    const n = await tx((c) => applyCredit(c, actorOf(req), intParam(req.params.id)));
+    setFlash(res, n ? { ok: `קוזזו ${(n / 100).toFixed(2)}₪ מהזכות` } : { err: 'אין חיובים פתוחים שמועדם הגיע לקיזוז' });
+  }));
+  app.post('/admin/payments/:pid/cancel', action(async (req, res) => {
+    await tx((c) => cancelPayment(c, actorOf(req), intParam(req.params.pid), String(req.body.reason || '')));
+    setFlash(res, { ok: 'התשלום סומן "לא שולם". הקבלה המקורית נשמרה ומסומנת כמבוטלת.' });
+  }));
+  app.post('/admin/payments/:pid/allocate', action(async (req) => {
+    await tx(async (c) => {
+      const p = await one(c, 'SELECT apartment_id FROM payments WHERE id=$1', [intParam(req.params.pid)]);
+      if (!p) throw new UserError('התשלום לא נמצא');
+      await c.query('SELECT id FROM apartments WHERE id=$1 FOR UPDATE', [p.apartment_id]);
+      await allocate(c, actorOf(req), intParam(req.params.pid), intParam(req.body.chargeId), shekels(req.body.amount), 'שיוך ידני של זכות');
+    });
+  }));
+  app.post('/admin/allocations/:aid/reverse', action(async (req) => { await tx((c) => reverseAllocation(c, actorOf(req), intParam(req.params.aid), String(req.body.reason || ''))); }));
+  app.post('/admin/apartments/:id/plans', action(async (req) => {
+    const ids = ([] as string[]).concat(req.body.chargeIds || []).map(Number);
+    await tx((c) => createDebtPlan(c, actorOf(req), { apartmentId: intParam(req.params.id), chargeIds: ids, installmentAmount: shekels(req.body.installment, 'תשלום חודשי'), firstDue: reqDate(req.body.firstDue),
+      collectionMode: req.body.mode === 'manual' ? 'manual' : 'automatic', title: req.body.title, notes: req.body.notes }));
+  }));
+  app.post('/admin/plans/:pid/cancel', action(async (req) => { await tx((c) => cancelDebtPlan(c, actorOf(req), intParam(req.params.pid), String(req.body.reason || ''))); }));
+  app.post('/admin/apartments/:id/aliases', action(async (req) => { await addAlias(actorOf(req), intParam(req.params.id), String(req.body.alias || ''), req.body.note); }));
+  app.post('/admin/aliases/:aid/remove', action(async (req) => { await removeAlias(actorOf(req), intParam(req.params.aid)); }));
+
+  // ------------------------------------------------------------ manual payment
+  app.get('/admin/apartments/:id/pay', async (req, res, next) => {
+    try {
+      const id = intParam(req.params.id);
+      const a = await one(pool, 'SELECT * FROM apartments WHERE id=$1 AND archived_at IS NULL', [id]);
+      if (!a) return res.status(404).send(page(req, 'לא נמצא', html`<h1>הדירה לא נמצאה</h1>`));
+      const amount = parseShekels(req.query.amount) ?? 0;
+      const charges = await openCharges(pool, id);
+      const sug = amount > 0 ? await suggestAllocation(pool, id, amount) : { allocations: [], credit: 0 };
+      const replaces = intParam(req.query.replaces);
+      res.send(page(req, 'רישום תשלום', html`<h1>רישום תשלום שהתקבל · דירה ${a.number}</h1>
+        <p>הכסף כבר התקבל אצל ישראל או בחברת הגבייה – כאן רק רושמים, משייכים לחיובים ומפיקים קבלה. ${replaces > 0 ? html`<b>תשלום חלופי לתשלום #${replaces} שסומן "לא שולם".</b>` : ''}</p>
+        <form method="get" class="actions card"><label class="field">סכום שהתקבל (₪)<input id="amount" name="amount" inputmode="decimal" value="${amount ? toInput(amount) : ''}" required></label>${replaces > 0 ? html`<input type="hidden" name="replaces" value="${replaces}">` : ''}<button>הצעת שיוך</button></form>
+        ${amount > 0 ? html`<form method="post" action="/admin/apartments/${id}/payments" class="card stack">${csrf(req)}<input type="hidden" name="amount" value="${toInput(amount)}">${replaces > 0 ? html`<input type="hidden" name="replaces" value="${replaces}">` : ''}
+          <div class="fields">${field('תאריך תשלום', html`<input type="date" name="paymentDate" required value="${today()}">`)}${field('אמצעי', html`<select name="method">${options(METHODS, 'bank_transfer')}</select>`)}
+          ${field('אסמכתה (מס׳ המחאה/העברה)', html`<input name="reference" maxlength="80">`)}${field('שם המשלם', html`<input name="payerName" maxlength="80">`)}</div>
+          <h2>שיוך לחיובים</h2><p class="muted">ההצעה: חיובים שמועדם הגיע, הישן קודם; בהסדר – רק תשלומי הסדר שמועדם הגיע. חיוב מיוחד משויך רק אם תבחרו בו. כל יתרה נשמרת כזכות.</p>
+          <div id="split">${table(['חיוב', 'מועד', ['פתוח', 'num'], 'סכום לשיוך (₪)'], charges.map((c) => {
+            const s = sug.allocations.find((x) => x.chargeId === c.id);
+            return html`<tr><td>${c.description} ${c.plan_id ? tag('בהסדר', 'violet') : ''} ${c.kind === 'special' ? tag('חיוב מיוחד', 'amber') : ''}</td><td>${fmtDate(c.due_date)}</td><td class="num">${money(c.open)}</td>
+              <td><input data-alloc name="alloc_${c.id}" inputmode="decimal" value="${s ? toInput(s.amount) : ''}" aria-label="סכום לשיוך ל${c.description}"></td></tr>`;
+          }), 'אין חיובים פתוחים – כל הסכום יישמר כזכות (מקדמה)')}</div>
+          <p id="split-sum" class="muted" aria-live="polite"></p>${field('הערה', html`<input name="note" maxlength="200">`)}
+          <div class="actions"><button class="primary">רישום והפקת קבלה</button><a class="btn" href="/admin/apartments/${id}">ביטול</a></div></form>` : ''}`));
+    } catch (e) { next(e); }
+  });
+  app.post('/admin/apartments/:id/payments', action(async (req, res) => {
+    const id = intParam(req.params.id);
+    const amount = shekels(req.body.amount);
+    const allocations: { chargeId: number; amount: number }[] = [];
+    for (const [k, v] of Object.entries(req.body)) {
+      if (!k.startsWith('alloc_') || !String(v).trim()) continue;
+      const a = parseShekels(v); if (a === null || a < 0) throw new UserError('סכום שיוך לא תקין');
+      if (a > 0) allocations.push({ chargeId: Number(k.slice(6)), amount: a });
+    }
+    const replaces = intParam(req.body.replaces);
+    const r = await tx((c) => recordPayment(c, actorOf(req), { apartmentId: id, amount, paymentDate: reqDate(req.body.paymentDate), method: (METHOD_LABEL as any)[req.body.method] ? req.body.method as Method : 'other',
+      source: 'manual', reference: req.body.reference || null, payerName: req.body.payerName || null, note: req.body.note || null, allocations, replacesPaymentId: replaces > 0 ? replaces : null }));
+    setFlash(res, { ok: `התשלום נרשם והופקה קבלה.` });
+    return `/admin/apartments/${id}#r${r?.receiptId}`;
+  }, (req) => `/admin/apartments/${req.params.id}/pay?amount=${req.body.amount}`));
+
+  // ------------------------------------------------------------ special assessments
+  app.get('/admin/assessments', async (req, res, next) => {
+    try {
+      const list = await q(pool, `SELECT s.*, count(c.id)::int AS apts, COALESCE(sum(c.amount - COALESCE((SELECT sum(x.amount) FROM allocations x WHERE x.charge_id=c.id AND x.reversed_at IS NULL),0)),0)::bigint AS open
+          FROM special_assessments s LEFT JOIN charges c ON c.assessment_id=s.id AND c.voided_at IS NULL GROUP BY s.id ORDER BY s.id DESC`);
+      const apts = await q(pool, 'SELECT id, number, family_name FROM apartments WHERE archived_at IS NULL ORDER BY length(number), number');
+      res.send(page(req, 'חיובים מיוחדים', html`<h1>חיובים מיוחדים</h1><p>תיקון מעלית, איטום גג, שיפוץ – חיוב לדיירים (שונה מהוצאה ששולמה לספק). חיוב מיוחד נשאר פתוח עד שישולם.</p>
+        ${table(['#', 'נושא', 'מטרה', 'מועד', ['לדירה', 'num'], 'דירות', ['פתוח', 'num']], list.map((s) => html`<tr><td>${s.id}</td><td>${s.title}</td><td>${s.purpose}</td><td>${fmtDate(s.due_date)}</td><td class="num">${money(s.amount)}</td><td>${s.apts}</td><td class="num">${money(s.open)}</td></tr>`), 'עדיין לא נוצרו חיובים מיוחדים')}
+        <div class="card"><h2>חיוב מיוחד חדש</h2><form method="post" action="/admin/assessments" class="stack">${csrf(req)}<div class="fields">
+          ${field('נושא (יופיע בקבלה)', html`<input name="title" required maxlength="80" placeholder="תיקון מעלית">`)}${field('מטרה ופירוט', html`<input name="purpose" required maxlength="200">`)}
+          ${field('סכום לכל דירה (₪)', html`<input name="amount" required inputmode="decimal">`)}${field('מועד תשלום', html`<input type="date" name="dueDate" required>`)}</div>
+          <fieldset><legend>דירות</legend><label class="check"><input type="checkbox" name="all" value="1" checked> כל הדירות הפעילות</label>
+          ${apts.map((a) => html`<label class="check"><input type="checkbox" name="apts" value="${a.id}"> ${a.number} · ${a.family_name}</label>`)}</fieldset>
+          <button class="primary" >יצירת חיוב</button></form></div>`));
+    } catch (e) { next(e); }
+  });
+  app.post('/admin/assessments', action(async (req, res) => {
+    const all = req.body.all === '1';
+    const ids = all ? (await q(pool, 'SELECT id FROM apartments WHERE archived_at IS NULL')).map((a) => a.id) : ([] as string[]).concat(req.body.apts || []).map(Number);
+    await createAssessment(actorOf(req), { title: String(req.body.title || ''), purpose: String(req.body.purpose || ''), amount: shekels(req.body.amount), dueDate: reqDate(req.body.dueDate), apartmentIds: ids });
+    setFlash(res, { ok: 'החיוב המיוחד נוצר' });
+  }));
+
+  adminRoutes2(app);
+}
+
+function residentForm(req: Request, act: string, r: any): Raw {
+  const mode = !r ? 'from_start' : !r.history_from ? 'all' : r.history_from === r.occupancy_start ? 'from_start' : 'custom';
+  return html`<form method="post" action="${act}" class="stack">${csrf(req)}<div class="fields">
+    ${field('שם מלא', html`<input name="fullName" required maxlength="80" value="${r?.full_name ?? ''}">`, 'כפי שהדייר יקליד בכניסה')}
+    ${field('דוא״ל', html`<input type="email" name="email" maxlength="120" value="${r?.email ?? ''}">`, 'לקישורי כניסה ותזכורות')}
+    ${field('טלפון נייד', html`<input name="phone" maxlength="20" value="${r?.phone ?? ''}" dir="ltr">`, 'לוואטסאפ')}
+    ${field('תאריך כניסה לדירה', html`<input type="date" name="occupancyStart" required value="${r?.occupancy_start ?? today()}">`)}
+    ${field('תאריך עזיבה', html`<input type="date" name="occupancyEnd" value="${r?.occupancy_end ?? ''}">`, 'הגישה נחסמת אחרי תאריך זה')}</div>
+    <fieldset><legend>אילו נתוני עבר הדייר רואה?</legend>
+      <label class="check"><input type="radio" name="historyMode" value="from_start" ${mode === 'from_start' ? raw('checked') : ''}> רק מתאריך הכניסה שלו</label>
+      <label class="check"><input type="radio" name="historyMode" value="all" ${mode === 'all' ? raw('checked') : ''}> את כל היסטוריית הדירה</label>
+      <label class="check"><input type="radio" name="historyMode" value="custom" ${mode === 'custom' ? raw('checked') : ''}> מתאריך: <input type="date" name="historyFrom" value="${r?.history_from ?? ''}" style="width:auto"></label>
+      <small class="muted">חיובים פתוחים של הדירה מוצגים תמיד, כי הם חוב נוכחי של הדירה.</small></fieldset>
+    <label class="check"><input type="checkbox" name="receiveReminders" ${!r || r.receive_reminders ? raw('checked') : ''}> לשלוח תזכורות תשלום בדוא״ל</label>
+    <div class="actions"><button class="primary">${r ? 'שמירה' : 'הוספת דייר'}</button></div></form>`;
+}

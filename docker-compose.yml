@@ -1,0 +1,35 @@
+# Single-building deployment: Postgres + web + background worker on one small VPS.
+# Put a TLS reverse proxy (e.g. Caddy) in front of port 3000 and set BASE_URL to the https address.
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: bayit16
+      POSTGRES_USER: bayit16
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes: [pgdata:/var/lib/postgresql/data]
+  web:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://bayit16:${POSTGRES_PASSWORD}@db:5432/bayit16
+      STORAGE_DIR: /data/storage
+      TRUST_PROXY: "1"
+    volumes: [storage:/data/storage]
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [db]
+  worker:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://bayit16:${POSTGRES_PASSWORD}@db:5432/bayit16
+      STORAGE_DIR: /data/storage
+    command: ["node", "dist/src/worker.js"]
+    volumes: [storage:/data/storage]
+    depends_on: [db]
+volumes:
+  pgdata:
+  storage:
