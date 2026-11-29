@@ -35,7 +35,7 @@ Running cost is one small VPS (about 1 vCPU and 1 GB of RAM) and an SMTP account
 cp .env.example .env          # then set DATABASE_URL; APP_MODE=demo for the demo dataset
 npm install
 npm run migrate
-npm run seed:demo             # fictional building; prints the demo admin login
+npm run seed:demo             # fictional building; demo admin: a0533185626@gmail.com / 12345678
 npm run dev                   # http://localhost:3000
 npm run worker:dev            # second terminal: dues, automatic collection, reminders, email
 ```
@@ -50,6 +50,7 @@ npm run worker:dev            # second terminal: dues, automatic collection, rem
 |---|---|
 | `npm run migrate` | Apply SQL migrations. The server and worker also run this on start. |
 | `npm run seed:demo` | Load the fictional dataset into an **empty**, non-production database. |
+| `npm run demo:admin` | Demo mode only: create or reset ישראל's demo admin (`a0533185626@gmail.com` / `12345678`, overridable with `DEMO_ADMIN_EMAIL` / `DEMO_ADMIN_PASSWORD`). It disables the old placeholder `demo-admin@example.test` account. |
 | `npm run admin:create` | Create the first admin, or reset an admin password. Set `ADMIN_EMAIL`, `ADMIN_NAME` and `ADMIN_PASSWORD` (at least 12 characters), or answer the prompts on a private terminal. |
 | `npm run dev` / `npm start` | Web server (dev with tsx / compiled). |
 | `npm run worker:dev` / `npm run worker` | Background worker. `node dist/src/worker.js --once` runs a single cycle, for example from cron. |

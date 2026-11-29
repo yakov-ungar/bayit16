@@ -22,11 +22,16 @@ async function main() {
     const { seedDemo } = await import('./services/demo.js');
     await migrate(pool, () => {});
     await seedDemo();
+  } else if (cmd === 'demo-admin') {
+    const { upsertDemoAdmin, DEMO_ADMIN } = await import('./services/demo.js');
+    await migrate(pool, () => {});
+    await upsertDemoAdmin();
+    console.log(`demo admin ready: ${DEMO_ADMIN.email} / ${DEMO_ADMIN.password} (old demo-admin@example.test disabled)`);
   } else if (cmd === 'import-check') {
     const { checkPdfFile } = await import('./importer/check.js');
     await checkPdfFile(process.argv[3]);
   } else {
-    console.log('usage: tsx src/cli.ts migrate | create-admin | seed-demo | import-check <file.pdf>');
+    console.log('usage: tsx src/cli.ts migrate | create-admin | seed-demo | demo-admin | import-check <file.pdf>');
     process.exitCode = 1;
   }
 }

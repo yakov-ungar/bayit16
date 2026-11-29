@@ -16,6 +16,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "migrate": "tsx src/cli.ts migrate",
     "seed:demo": "tsx src/cli.ts seed-demo",
+    "demo:admin": "tsx src/cli.ts demo-admin",
     "admin:create": "tsx src/cli.ts create-admin",
     "import:check": "tsx src/cli.ts import-check",
     "backup": "bash scripts/backup.sh",

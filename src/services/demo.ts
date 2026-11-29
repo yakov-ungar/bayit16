@@ -4,7 +4,7 @@
  */
 import { pool, q, one, tx } from '../lib/db.js';
 import { config, isProd } from '../lib/config.js';
-import { hashPassword, randomToken } from '../lib/passwords.js';
+import { hashPassword } from '../lib/passwords.js';
 import { today, addMonths, monthStart, addDays, setToday } from '../lib/clock.js';
 import { Actor } from '../lib/audit.js';
 import { createApartment, addResident } from './apartments.js';
@@ -22,13 +22,28 @@ const FAMILIES: [string, string, string, 'manual' | 'automatic'][] = [
   ['9', 'אלמוני', 'דוד אלמוני', 'automatic'], ['10', 'ניסיוני', 'יעקב ניסיוני', 'automatic'], ['11', 'שטרן', 'יהושע שטרן', 'manual'], ['12', 'בדויה', 'שרה לאה בדויה', 'automatic'],
 ];
 
+/** Demo admin (ישראל). Demo mode only; override with DEMO_ADMIN_EMAIL / DEMO_ADMIN_PASSWORD. */
+export const DEMO_ADMIN = {
+  email: (process.env.DEMO_ADMIN_EMAIL || 'a0533185626@gmail.com').trim().toLowerCase(),
+  password: process.env.DEMO_ADMIN_PASSWORD || '12345678',
+  name: 'ישראל',
+};
+
+/** Creates or updates the demo admin and disables the old placeholder demo account. */
+export async function upsertDemoAdmin() {
+  if (isProd()) throw new Error('The demo admin is not available in production – use create-admin');
+  const admin = await one(pool, `INSERT INTO admins (email, name, password_hash) VALUES ($1,$2,$3)
+     ON CONFLICT (email) DO UPDATE SET password_hash=EXCLUDED.password_hash, name=EXCLUDED.name, disabled_at=NULL RETURNING id`,
+    [DEMO_ADMIN.email, DEMO_ADMIN.name, hashPassword(DEMO_ADMIN.password)]);
+  await q(pool, `UPDATE admins SET disabled_at=now() WHERE email='demo-admin@example.test' AND email<>$1 AND disabled_at IS NULL`, [DEMO_ADMIN.email]);
+  return admin;
+}
+
 export async function seedDemo() {
   if (isProd()) throw new Error('Refusing to seed demo data in production');
   const existing = (await one(pool, 'SELECT count(*)::int n FROM apartments'))!.n;
   if (existing > 0) throw new Error('Database already has apartments – demo seed only runs on an empty database');
-  const pw = process.env.DEMO_ADMIN_PASSWORD || randomToken(9);
-  const admin = await one(pool, `INSERT INTO admins (email, name, password_hash) VALUES ('demo-admin@example.test','ישראל (הדגמה)',$1)
-     ON CONFLICT (email) DO UPDATE SET password_hash=EXCLUDED.password_hash RETURNING id`, [hashPassword(pw)]);
+  const admin = await upsertDemoAdmin();
   const A: Actor = { type: 'admin', id: admin.id };
   await q(pool, `UPDATE building SET admin_phone='050-0000000', issuer_name='ועד הבית יהודה המכבי 16 ג׳ (הדגמה)', default_fee=10000, default_due_day=10 WHERE id=1`);
 
@@ -87,7 +102,7 @@ export async function seedDemo() {
   await uploadReport(A, { buffer: await makeSyntheticReport(FICTIONAL_OCTOBER), originalName: 'tashlumet-demo-october.pdf' });
 
   console.log('Demo data created (fictional).');
-  console.log(`Admin login: demo-admin@example.test  password: ${pw}`);
+  console.log(`Admin login: ${DEMO_ADMIN.email}  password: ${DEMO_ADMIN.password}`);
   console.log('Resident login example: name "משה כץ", address "יהודה המכבי 16", door 4 → link appears in /admin/dev-mailbox');
   console.log(`Base URL: ${config.baseUrl}`);
 }

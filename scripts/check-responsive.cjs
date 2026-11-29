@@ -1,7 +1,7 @@
 // Visits every main page at phone/tablet/desktop widths and fails if anything scrolls sideways.
 // Usage: node scripts/check-responsive.cjs [baseUrl] [adminEmail] [adminPassword] [screenshotDir]
 const { chromium, devices } = require('playwright');
-const [base = 'http://localhost:3000', email = 'demo-admin@example.test', pw = 'demo-password-123', shots = ''] = process.argv.slice(2);
+const [base = 'http://localhost:3000', email = 'a0533185626@gmail.com', pw = '12345678', shots = ''] = process.argv.slice(2);
 const ADMIN = ['/admin', '/admin/apartments', '/admin/apartments/4', '/admin/apartments/3/pay?amount=250', '/admin/imports', '/admin/imports/1', '/admin/import-rows/1',
   '/admin/assessments', '/admin/receipts', '/admin/expenses', '/admin/reminders', '/admin/exports', '/admin/tickets', '/admin/tickets/1', '/admin/polls', '/admin/polls/1',
   '/admin/documents', '/admin/settings', '/admin/audit', '/admin/dev-mailbox'];

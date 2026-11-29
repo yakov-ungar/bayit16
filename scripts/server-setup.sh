@@ -113,6 +113,7 @@ fi
 echo "== 5/6 Data and first admin =="
 if [ "$APP_MODE" = "demo" ]; then
   docker compose exec -T web node dist/src/cli.js seed-demo || echo "(demo data already present)"
+  docker compose exec -T web node dist/src/cli.js demo-admin
 else
   echo "Create the committee admin account (password at least 12 characters; typed text is visible – make sure nobody is watching):"
   docker compose exec web node dist/src/cli.js create-admin
@@ -127,5 +128,5 @@ bash scripts/docker-backup.sh /var/backups/bayit16 >/dev/null && echo "first bac
 
 echo
 echo "Done. Open https://$DOMAIN  (admin: https://$DOMAIN/admin/login)"
-[ "$APP_MODE" = "demo" ] && echo "Demo mode: the demo admin login was printed above. Sign-in links appear at /admin/dev-mailbox."
+[ "$APP_MODE" = "demo" ] && echo "Demo mode: admin login a0533185626@gmail.com / 12345678 (change with DEMO_ADMIN_EMAIL / DEMO_ADMIN_PASSWORD in .env). Sign-in links appear at /admin/dev-mailbox."
 echo "Useful: $COMPOSE ps | docker compose logs -f web | docker compose pull && docker compose up -d --build (after git pull)"
