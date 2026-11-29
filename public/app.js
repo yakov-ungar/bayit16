@@ -56,23 +56,72 @@
     var form = e.target;
     var msg = form.getAttribute && form.getAttribute('data-confirm');
     if (msg && !window.confirm(msg)) { e.preventDefault(); return; }
-    if (form.method && form.method.toLowerCase() === 'post') {
+    if (String(form.getAttribute('method') || '').toLowerCase() === 'post') {
       var btn = e.submitter || form.querySelector('button[type="submit"], button:not([type])');
       if (btn) setTimeout(function () { btn.setAttribute('aria-busy', 'true'); btn.disabled = true; }, 0);
     }
   });
 
-  // ---- payment split helper
+  // ---- payment split helper: live total, one-tap amounts, "fill" per charge, automatic split from the server rules
   var split = document.getElementById('split');
   if (split) {
+    var amountEl = document.getElementById('amount');
+    var allocs = function () { return split.querySelectorAll('input[data-alloc]'); };
+    var manual = false, timer = null;
     var upd = function () {
-      var total = 0; split.querySelectorAll('input[data-alloc]').forEach(function (i) { total += Number(i.value || 0); });
-      var amt = Number((document.getElementById('amount') || {}).value || 0);
+      var total = 0; allocs().forEach(function (i) { total += Number(i.value || 0); });
+      var amt = Number((amountEl || {}).value || 0);
       var out = document.getElementById('split-sum');
-      if (out) out.textContent = '₪' + total.toFixed(2) + ' משויך · ₪' + Math.max(0, amt - total).toFixed(2) + ' יישאר כזכות' + (total > amt + 0.001 ? ' · השיוך גבוה מהסכום!' : '');
+      if (!out) return;
+      var left = amt - total;
+      out.className = total > amt + 0.001 ? 'bad' : '';
+      out.innerHTML = '';
+      var b = document.createElement('b'); b.textContent = '₪' + total.toFixed(2) + ' משויך';
+      out.appendChild(b);
+      out.appendChild(document.createTextNode(total > amt + 0.001 ? ' · השיוך גבוה מהסכום שהתקבל' : (left > 0.001 ? ' · ₪' + left.toFixed(2) + ' יישמר כזכות לדירה' : ' · הכל משויך')));
     };
-    document.addEventListener('input', upd); upd();
+    var autoSplit = function () {
+      var url = split.getAttribute('data-suggest-url');
+      if (!url || !amountEl) return;
+      var v = Number(amountEl.value || 0);
+      if (!(v > 0)) { allocs().forEach(function (i) { i.value = ''; }); upd(); return; }
+      fetch(url + '?amount=' + encodeURIComponent(v.toFixed(2)), { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) {
+        if (manual) return;
+        allocs().forEach(function (i) { i.value = ''; });
+        (d.allocations || []).forEach(function (a) { var i = split.querySelector('input[name="alloc_' + a.chargeId + '"]'); if (i) i.value = (a.amount / 100).toFixed(2); });
+        upd();
+      }).catch(function () {});
+    };
+    if (amountEl && split.getAttribute('data-suggest-url')) {
+      amountEl.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(autoSplit, 250); });
+      if (amountEl.value && !split.querySelector('input[data-alloc]:not([value=""])')) autoSplit();
+    }
+    split.addEventListener('input', function (e) { if (e.target.hasAttribute && e.target.hasAttribute('data-alloc')) manual = true; upd(); });
+    split.addEventListener('click', function (e) {
+      var t = e.target.closest ? e.target.closest('[data-set-amount],[data-fill],[data-auto-split]') : null;
+      if (!t) return;
+      if (t.hasAttribute('data-set-amount') && amountEl) { amountEl.value = t.getAttribute('data-set-amount'); manual = false; autoSplit(); amountEl.focus(); }
+      if (t.hasAttribute('data-fill')) { var inp = t.parentNode.querySelector('input[data-alloc]'); if (inp) { inp.value = t.getAttribute('data-fill'); manual = true; } }
+      if (t.hasAttribute('data-auto-split')) { manual = false; autoSplit(); }
+      upd();
+    });
+    upd();
   }
+
+  // ---- search over cards: <input data-filter-cards="#grid"> filters children with data-search
+  document.querySelectorAll('input[data-filter-cards]').forEach(function (inp) {
+    var target = document.querySelector(inp.getAttribute('data-filter-cards'));
+    if (!target) return;
+    inp.addEventListener('input', function () {
+      var q = inp.value.trim().toLowerCase();
+      target.querySelectorAll('[data-search]').forEach(function (el) { el.hidden = q && el.getAttribute('data-search').toLowerCase().indexOf(q) === -1; });
+    });
+  });
+
+  // ---- success messages fade away; errors stay until read
+  document.querySelectorAll('.flash.ok[role="status"]').forEach(function (f) {
+    setTimeout(function () { f.classList.add('fade'); setTimeout(function () { f.remove(); }, 400); }, 6000);
+  });
 
   // ---- client-side list filter: <input data-filter="#list">
   document.querySelectorAll('input[data-filter]').forEach(function (inp) {

@@ -92,7 +92,7 @@ export function adminRoutes(app: Express) {
             ${staged ? html`<a class="task" href="/admin/imports">${icon('import')}<span><b>${staged} שורות דוח</b> ממתינות לבדיקה</span></a>` : ''}
             ${tickets ? html`<a class="task" href="/admin/tickets">${icon('message')}<span><b>${tickets} פניות</b> פתוחות</span></a>` : ''}
             ${failedMail ? html`<a class="task" href="/admin/reminders">${icon('alert')}<span><b>${failedMail} הודעות דוא״ל</b> נכשלו</span></a>` : ''}</div>` : empty('אין משימות פתוחות – הכל מטופל', 'check')}
-            <div class="actions quick"><a class="btn" href="/admin/apartments">${icon('building')}<span>דירות</span></a><a class="btn" href="/admin/imports">${icon('import')}<span>ייבוא דוח</span></a><a class="btn" href="/admin/expenses">${icon('plus')}<span>הוצאה</span></a></div></div>
+            <div class="actions quick"><a class="btn primary" href="/admin/pay">${icon('coins')}<span>רישום תשלום</span></a><a class="btn" href="/admin/imports#upload">${icon('import')}<span>ייבוא דוח</span></a><a class="btn" href="/admin/expenses#new">${icon('wallet')}<span>הוצאה</span></a></div></div>
         </div>
         <div class="card"><div class="heading compact"><h2>מצב הדירות</h2><label class="search">${icon('search')}<input type="search" data-filter="#apt-status" placeholder="חיפוש דירה או משפחה" aria-label="חיפוש דירה"></label></div><div id="apt-status">${table(['דירה', 'משפחה', ['גבייה', 'opt'], 'דמי ועד החודש', ['שולם בחודש', 'num opt'], ['חיובים מיוחדים פתוחים', 'num opt'], ['יתרת הסדר', 'num opt'], ['בפיגור', 'num'], ['זכות', 'num opt'], 'מצב'],
           s.apartments.map((a: any) => html`<tr><td><a href="/admin/apartments/${a.id}">${a.number}</a></td><td>${a.family_name}</td><td>${a.mode === 'automatic' ? 'אוטומטית' : 'ידנית'}</td>
@@ -109,10 +109,16 @@ export function adminRoutes(app: Express) {
       const apts = await q(pool, `SELECT a.*, (SELECT count(*)::int FROM residents r WHERE r.apartment_id=a.id AND (r.occupancy_end IS NULL OR r.occupancy_end >= $1)) AS residents
           FROM apartments a WHERE ${showArchived ? 'a.archived_at IS NOT NULL' : 'a.archived_at IS NULL'} ORDER BY length(a.number), a.number`, [today()]);
       const b = await one(pool, 'SELECT * FROM building WHERE id=1');
+      const stat = new Map<number, any>();
+      for (const a of apts) stat.set(a.id, await apartmentStatus(pool, a.id));
       res.send(page(req, 'דירות ודיירים', html`<div class="heading"><div><h1>דירות ודיירים</h1><p>${apts.length} דירות ${showArchived ? 'בארכיון' : 'פעילות'} · <a href="?archived=${showArchived ? '0' : '1'}">${showArchived ? 'לדירות פעילות' : 'לארכיון'}</a></p></div>
           <div class="actions"><a class="btn primary" href="#add-apt">${icon('plus')}<span>הוספת דירה</span></a></div></div>
-        <div class="card"><div class="heading compact"><label class="search">${icon('search')}<input type="search" data-filter="#apt-list" placeholder="חיפוש לפי מספר, משפחה או הערה" aria-label="חיפוש דירה"></label></div>
-        <div id="apt-list">${table(['דירה', 'קומה', 'משפחה', 'דיירים פעילים', 'הערות', ''], apts.map((a) => html`<tr><td><a href="/admin/apartments/${a.id}"><b>${a.number}</b></a></td><td>${a.floor || ''}</td><td>${a.family_name}</td><td>${a.residents}</td><td>${a.notes || ''}</td><td><a class="btn small" href="/admin/apartments/${a.id}">לכרטיס הדירה</a></td></tr>`), 'אין דירות')}</div></div>
+        <label class="search wide">${icon('search')}<input type="search" data-filter-cards="#apt-list" placeholder="חיפוש לפי מספר, משפחה או הערה" aria-label="חיפוש דירה"></label>
+        ${apts.length ? html`<div class="apt-grid" id="apt-list">${apts.map((a) => { const st = stat.get(a.id); return html`<div class="apt-card static" data-search="${a.number} ${a.family_name} ${a.notes || ''}">
+          <a class="apt-main" href="/admin/apartments/${a.id}"><span class="apt-num">${a.number}</span><span class="apt-info"><b>משפחת ${a.family_name}</b>
+            <small>קומה ${a.floor || '—'} · ${a.residents} דיירים${a.notes ? ` · ${a.notes}` : ''}</small>
+            <span>${st.overdue > 0 ? html`<span class="tag red">בפיגור ${money(st.overdue)}</span>` : st.plan && !st.plan.completed ? html`<span class="tag green">עומד בהסדר</span>` : html`<span class="tag green">מעודכן</span>`}${st.credit > 0 ? html` <span class="tag violet">זכות ${money(st.credit)}</span>` : ''}</span></span></a>
+          ${showArchived ? '' : html`<div class="apt-actions"><a class="btn small" href="/admin/apartments/${a.id}">כרטיס הדירה</a><a class="btn small primary" href="/admin/apartments/${a.id}/pay">${icon('coins')}<span>תשלום</span></a></div>`}</div>`; })}</div>` : empty('אין דירות', 'building')}
         <details class="card" id="add-apt" ${apts.length ? '' : raw('open')}><summary>${icon('plus')} הוספת דירה</summary><form method="post" action="/admin/apartments" class="stack">${csrf(req)}<div class="fields">
           ${field('מספר דירה', html`<input name="number" required maxlength="6">`)}${field('קומה', html`<input name="floor" maxlength="6">`)}${field('שם משפחה לתצוגה', html`<input name="familyName" required maxlength="60">`)}
           ${field('חודש תחילת חיוב', html`<input type="month" name="billingStart" required value="${today().slice(0, 7)}">`)}
@@ -148,7 +154,7 @@ export function adminRoutes(app: Express) {
       const plans = await q(pool, 'SELECT * FROM debt_plans WHERE apartment_id=$1 ORDER BY id DESC', [id]);
       const log = await q(pool, `SELECT * FROM audit_log WHERE (entity='apartment' AND entity_id=$1) OR (entity='payment' AND entity_id IN (SELECT id::text FROM payments WHERE apartment_id=$2)) ORDER BY id DESC LIMIT 40`, [String(id), id]);
       const t0 = terms[0];
-      res.send(page(req, `דירה ${a.number}`, html`
+      res.send(page(req, `דירה ${a.number}`, html`<a class="back" href="/admin/apartments">${icon('arrow')}<span>כל הדירות</span></a>
         <div class="heading"><div><h1>דירה ${a.number} · משפחת ${a.family_name} ${a.archived_at ? tag('בארכיון', 'gray') : ''}</h1><p>${statusTag(st)} · גבייה ${t0?.collection_mode === 'automatic' ? 'אוטומטית' : 'ידנית'} · ${t0 ? html`${money(t0.monthly_fee)} ב-${t0.due_day} לחודש` : ''}</p></div>
           <div class="actions"><a class="btn primary" href="/admin/apartments/${id}/pay">${icon('coins')}<span>רישום תשלום</span></a><a class="btn" href="#plan">${icon('calendar')}<span>הסדר חוב</span></a></div></div>
         <div class="kpis">
@@ -157,7 +163,7 @@ export function adminRoutes(app: Express) {
           ${kpi('עתידי (לא בפיגור)', money(st.upcoming + st.planFuture), 'חיובים והסדר שמועדם טרם הגיע', { icon: 'history' })}
           ${kpi('זכות לא משויכת', money(st.credit), st.credit > 0 ? html`<form method="post" action="/admin/apartments/${id}/apply-credit" class="inline">${csrf(req)}<button class="link">קיזוז מחיובים שמועדם הגיע</button></form>` : 'אין זכות פתוחה', { icon: 'wallet', tone: 'good' })}
         </div>
-        ${sectionNav([['#charges', 'חיובים'], ['#payments', 'תשלומים'], ['#plan', 'הסדר חוב'], ['#residents', 'דיירים'], ['#terms', 'תנאים ושמות משלם'], ['#log', 'יומן']])}
+        ${sectionNav([['#charges', 'חיובים'], ['#payments', 'תשלומים'], ['#plan', 'הסדר חוב'], ['#residents', 'דיירים'], ['#terms', 'תנאי חיוב'], ['#settings', 'שמות משלם והגדרות'], ['#log', 'יומן']])}
         ${planBlock(st.plan)}
         <div class="card" id="charges"><h2>חיובים</h2>${table([['#', 'opt'], 'תיאור', ['סוג', 'opt'], 'מועד', ['סכום', 'num'], ['פתוח', 'num'], 'מצב', ''], charges.map((c) => html`<tr>
           <td>${c.id}</td><td>${c.description}${c.notes ? html`<br><small class="muted">${c.notes}</small>` : ''}</td><td>${KIND_LABEL[c.kind]}</td><td>${fmtDate(c.due_date)}</td><td class="num">${money(c.amount)}</td><td class="num">${c.voided_at ? '—' : money(c.open)}</td>
@@ -173,16 +179,16 @@ export function adminRoutes(app: Express) {
           return html`<tr><td>${p.id}</td><td>${fmtDate(p.payment_date)}<br><small class="muted">נרשם ${fmtDate(p.posted_on)}</small></td><td class="num">${money(p.amount)}</td>
           <td>${SOURCE_LABEL[p.source as keyof typeof SOURCE_LABEL]} · ${METHOD_LABEL[p.method as keyof typeof METHOD_LABEL]}${p.payer_name ? html`<br><small>${p.payer_name}</small>` : ''}${p.import_batch ? html`<br><a href="/admin/imports/${p.import_batch}">מאושר מדוח #${p.import_batch}</a>` : ''}${p.replaces_payment_id ? html`<br><small>מחליף תשלום #${p.replaces_payment_id}</small>` : ''}
             ${p.status === 'canceled' ? html`<br>${tag('לא שולם', 'red')} <small>${p.cancel_reason} · ${fmtDate(p.canceled_on)}</small>` : ''}</td>
-          <td><ul class="evidence">${pa.map((x) => html`<li>${x.description}: ${money(x.amount)}${x.reversed_at ? html` ${tag('בוטל', 'gray')} <small>${x.reverse_reason}</small>` : html` <form method="post" action="/admin/allocations/${x.id}/reverse" class="inline" data-confirm="לבטל את השיוך? הסכום יחזור להיות זכות.">${csrf(req)}<input type="hidden" name="reason" value="תיקון שיוך"><button class="link">ביטול שיוך</button></form>`}${x.note ? html` <small>(${x.note})</small>` : ''}</li>`)}
+          <td><ul class="evidence">${pa.map((x) => html`<li>${x.description}: ${money(x.amount)}${x.reversed_at ? html` ${tag('בוטל', 'gray')} <small>${x.reverse_reason}</small>` : ''}${x.note ? html` <small>(${x.note})</small>` : ''}</li>`)}
             ${p.status === 'active' && p.free > 0 ? html`<li>${tag(`זכות ${(p.free / 100).toFixed(2)}₪`, 'violet')}${openList.length ? html` <form method="post" action="/admin/payments/${p.id}/allocate" class="inline">${csrf(req)}<select name="chargeId">${options(openList.map((c) => [String(c.id), `${c.description} (${(c.open / 100).toFixed(2)}₪)`]))}</select> <input name="amount" size="6" inputmode="decimal" value="${toInput(Math.min(p.free, openList[0].open))}"> <button>שיוך</button></form>` : ''}</li>` : ''}</ul></td>
           <td>${p.receipt_id ? html`<a href="/receipts/${p.receipt_id}.pdf" target="_blank" rel="noopener">${p.receipt_number}</a>${p.receipt_canceled ? html` ${tag('מבוטלת', 'red')}` : ''}` : ''}</td>
-          <td>${p.status === 'active' ? actionsMenu(html`<form method="post" action="/admin/payments/${p.id}/cancel" data-confirm="לסמן שהתשלום לא התקבל? השיוכים יבוטלו, הקבלה תסומן כמבוטלת, והחיובים יחזרו להיות פתוחים.">${csrf(req)}<p>הכסף לא הגיע? השיוכים יבוטלו והקבלה תסומן כמבוטלת (ולא תימחק).</p><label class="field"><span class="label">סיבה (חובה)</span><input name="reason" required maxlength="160"></label><button class="danger">סימון "לא שולם"</button></form>`)
+          <td>${p.status === 'active' ? actionsMenu(html`${pa.filter((x) => !x.reversed_at).map((x) => html`<form method="post" action="/admin/allocations/${x.id}/reverse" data-confirm="לבטל את השיוך? הסכום יחזור להיות זכות של הדירה.">${csrf(req)}<input type="hidden" name="reason" value="תיקון שיוך"><button class="ghost small">ביטול שיוך: ${x.description}</button></form>`)}<form method="post" action="/admin/payments/${p.id}/cancel" data-confirm="לסמן שהתשלום לא התקבל? השיוכים יבוטלו, הקבלה תסומן כמבוטלת, והחיובים יחזרו להיות פתוחים.">${csrf(req)}<p>הכסף לא הגיע? השיוכים יבוטלו והקבלה תסומן כמבוטלת (ולא תימחק).</p><label class="field"><span class="label">סיבה (חובה)</span><input name="reason" required maxlength="160"></label><button class="danger">סימון "לא שולם"</button></form>`)
             : html`<a class="btn small" href="/admin/apartments/${id}/pay?replaces=${p.id}&amount=${toInput(p.amount)}">רישום תשלום חלופי</a>`}</td></tr>`;
         }), 'עדיין לא נרשמו תשלומים')}</div>
 
         <div class="card" id="plan"><h2>הסדרי חוב</h2>${plans.length ? table([['#', 'opt'], 'הסדר', ['נוצר', 'opt'], ['קרן', 'num'], ['תשלום', 'num'], 'גבייה', 'מצב', ''], plans.map((p) => html`<tr><td>${p.id}</td><td>${p.title}</td><td>${fmtDate(p.created_on)}</td><td class="num">${money(p.original_principal)}</td><td class="num">${money(p.installment_amount)} × ${p.installments_count}</td><td>${p.collection_mode === 'automatic' ? 'אוטומטית' : 'ידנית'}</td>
           <td>${p.canceled_at ? tag(`בוטל: ${p.cancel_reason}`, 'gray') : tag('פעיל', 'green')}</td><td>${!p.canceled_at ? actionsMenu(html`<form method="post" action="/admin/plans/${p.id}/cancel" data-confirm="לבטל את ההסדר? החיובים יחזרו להיחשב לפי מועדם המקורי.">${csrf(req)}<label class="field"><span class="label">סיבה</span><input name="reason" required></label><button class="danger">ביטול ההסדר</button></form>`) : ''}</td></tr>`)) : ''}
-          ${openList.filter((c) => !c.plan_id).length ? html`<details ${plans.length ? '' : raw('open')}><summary>יצירת הסדר חוב לחיובים קיימים</summary><form method="post" action="/admin/apartments/${id}/plans" class="stack">${csrf(req)}
+          ${openList.filter((c) => !c.plan_id).length ? html`<details><summary>${icon('plus')} יצירת הסדר חוב לחיובים קיימים</summary><form method="post" action="/admin/apartments/${id}/plans" class="stack">${csrf(req)}
             <p>ההסדר פורס מחדש חוב שכבר רשום – הקרן אינה נרשמת פעמיים. לחוב היסטורי שאינו רשום יש להוסיף קודם "יתרת פתיחה".</p>
             <fieldset style="border:0;padding:0"><legend>חיובים בהסדר</legend>${openList.filter((c) => !c.plan_id && c.kind !== 'dues' || (c.kind === 'dues' && c.due_date < today() && !c.plan_id)).map((c) => html`<label class="check"><input type="checkbox" name="chargeIds" value="${c.id}" ${c.kind === 'opening' ? raw('checked') : ''}> ${c.description} · ${money(c.open)} · ${fmtDate(c.due_date)}</label>`)}</fieldset>
             <div class="fields">${field('שם ההסדר', html`<input name="title" value="הסדר חוב" maxlength="80">`)}${field('תשלום חודשי (₪)', html`<input name="installment" required inputmode="decimal">`)}
@@ -199,11 +205,13 @@ export function adminRoutes(app: Express) {
               ${field('החל מחודש', html`<input type="month" name="month" required value="${addMonths(monthStart(today()), 1).slice(0, 7)}">`)}${field('דמי ועד (₪)', html`<input name="fee" required inputmode="decimal" value="${t0 ? toInput(t0.monthly_fee) : ''}">`)}
               ${field('יום תשלום', html`<input type="number" name="dueDay" min="1" max="28" required value="${t0?.due_day ?? 10}">`)}${field('גבייה', html`<select name="mode">${options([['manual', 'ידנית'], ['automatic', 'אוטומטית']], t0?.collection_mode)}</select>`)}</div>
               <p class="muted">השינוי חל על חיובים שייווצרו מהחודש שנבחר. חיובים קיימים אינם משתנים.</p><button class="primary">שמירת תנאים</button></form></details>
-            <h3 style="margin-top:1rem">שמות משלם מאושרים</h3><p class="muted">שם שמופיע בדוחות הגבייה (קרוב משפחה, שם משפחה אחר) ושייך לדירה זו.</p>
+</div></div>
+        <details class="card" id="settings"><summary>${icon('settings')} שמות משלם, פרטי הדירה וארכיון</summary>
+            <h3>שמות משלם מאושרים</h3><p class="muted">שם שמופיע בדוחות הגבייה (קרוב משפחה, שם משפחה אחר) ושייך לדירה זו.</p>
             <ul>${aliases.map((al) => html`<li>${al.alias}${al.note ? html` <small class="muted">(${al.note})</small>` : ''} <form method="post" action="/admin/aliases/${al.id}/remove" class="inline">${csrf(req)}<button class="link">הסרה</button></form></li>`)}</ul>
             <form method="post" action="/admin/apartments/${id}/aliases" class="actions">${csrf(req)}<input name="alias" required placeholder="שם כפי שמופיע בדוח" maxlength="80"><input name="note" placeholder="הערה" maxlength="80"><button>הוספה</button></form>
             <h3 style="margin-top:1rem">פרטי הדירה</h3><form method="post" action="/admin/apartments/${id}" class="stack">${csrf(req)}<div class="fields">${field('מספר', html`<input name="number" required value="${a.number}">`)}${field('קומה', html`<input name="floor" value="${a.floor || ''}">`)}${field('משפחה', html`<input name="familyName" required value="${a.family_name}">`)}</div>${field('הערות', html`<input name="notes" value="${a.notes || ''}">`)}<button>שמירה</button></form>
-            ${!a.archived_at ? html`<form method="post" action="/admin/apartments/${id}/archive" class="actions" style="margin-top:.8rem" data-confirm="להעביר את הדירה לארכיון? החיוב החודשי והכניסה לדיירים ייפסקו. ההיסטוריה נשמרת.">${csrf(req)}<input name="reason" required placeholder="סיבה" maxlength="120"><button class="danger">העברה לארכיון</button></form>` : ''}</div></div>
+            ${!a.archived_at ? html`<form method="post" action="/admin/apartments/${id}/archive" class="actions" style="margin-top:.8rem" data-confirm="להעביר את הדירה לארכיון? החיוב החודשי והכניסה לדיירים ייפסקו. ההיסטוריה נשמרת.">${csrf(req)}<input name="reason" required placeholder="סיבה" maxlength="120"><button class="danger">העברה לארכיון</button></form>` : ''}</details>
         <details class="card" id="log"><summary>יומן פעולות לדירה</summary>${table(['מתי', 'פעולה', 'מי', 'פרטים'], log.map((l) => html`<tr><td>${fmtDateTime(l.at)}</td><td>${l.action}</td><td>${l.actor_type}${l.actor_id ? ` #${l.actor_id}` : ''}</td><td><small>${JSON.stringify(l.details).slice(0, 200)}</small></td></tr>`))}</details>`));
     } catch (e) { next(e); }
   });
@@ -254,6 +262,29 @@ export function adminRoutes(app: Express) {
   app.post('/admin/aliases/:aid/remove', action(async (req) => { await removeAlias(actorOf(req), intParam(req.params.aid)); }));
 
   // ------------------------------------------------------------ manual payment
+  // Quick "record payment" entry point: pick an apartment (overdue first).
+  app.get('/admin/pay', async (req, res, next) => {
+    try {
+      const apts = await q(pool, 'SELECT id, number, family_name FROM apartments WHERE archived_at IS NULL ORDER BY length(number), number');
+      const rows = [];
+      for (const a of apts) rows.push({ ...a, st: await apartmentStatus(pool, a.id) });
+      rows.sort((x, y) => y.st.overdue - x.st.overdue);
+      res.send(page(req, 'רישום תשלום', html`<div class="heading"><div><h1>רישום תשלום</h1><p>על איזו דירה התקבל הכסף? דירות עם חוב מוצגות ראשונות.</p></div></div>
+        <label class="search wide">${icon('search')}<input type="search" data-filter-cards="#pay-picker" placeholder="חיפוש לפי מספר דירה או משפחה" aria-label="חיפוש דירה" autofocus></label>
+        <div class="apt-grid" id="pay-picker">${rows.map((a) => html`<a class="apt-card" href="/admin/apartments/${a.id}/pay" data-search="${a.number} ${a.family_name}">
+          <span class="apt-num">${a.number}</span><span class="apt-info"><b>משפחת ${a.family_name}</b>${a.st.overdue > 0 ? html`<span class="tag red">בפיגור ${money(a.st.overdue)}</span>` : html`<span class="tag green">מעודכן</span>`}</span>${icon('arrow', 'ico go')}</a>`)}</div>`));
+    } catch (e) { next(e); }
+  });
+
+  // Same allocation rules as the server uses when nothing is typed: used for live auto-split.
+  app.get('/admin/apartments/:id/suggest', async (req, res, next) => {
+    try {
+      const amount = parseShekels(req.query.amount) ?? 0;
+      if (amount <= 0) return res.json({ allocations: [], credit: 0 });
+      res.json(await suggestAllocation(pool, intParam(req.params.id), amount));
+    } catch (e) { next(e); }
+  });
+
   app.get('/admin/apartments/:id/pay', async (req, res, next) => {
     try {
       const id = intParam(req.params.id);
@@ -261,22 +292,33 @@ export function adminRoutes(app: Express) {
       if (!a) return res.status(404).send(page(req, 'לא נמצא', html`<h1>הדירה לא נמצאה</h1>`));
       const amount = parseShekels(req.query.amount) ?? 0;
       const charges = await openCharges(pool, id);
+      const st = await apartmentStatus(pool, id);
       const sug = amount > 0 ? await suggestAllocation(pool, id, amount) : { allocations: [], credit: 0 };
       const replaces = intParam(req.query.replaces);
-      res.send(page(req, 'רישום תשלום', html`<h1>רישום תשלום שהתקבל · דירה ${a.number}</h1>
-        <p>הכסף כבר התקבל אצל ישראל או בחברת הגבייה – כאן רק רושמים, משייכים לחיובים ומפיקים קבלה. ${replaces > 0 ? html`<b>תשלום חלופי לתשלום #${replaces} שסומן "לא שולם".</b>` : ''}</p>
-        <form method="get" class="actions card"><label class="field">סכום שהתקבל (₪)<input id="amount" name="amount" inputmode="decimal" value="${amount ? toInput(amount) : ''}" required></label>${replaces > 0 ? html`<input type="hidden" name="replaces" value="${replaces}">` : ''}<button>הצעת שיוך</button></form>
-        ${amount > 0 ? html`<form method="post" action="/admin/apartments/${id}/payments" class="card stack">${csrf(req)}<input type="hidden" name="amount" value="${toInput(amount)}">${replaces > 0 ? html`<input type="hidden" name="replaces" value="${replaces}">` : ''}
-          <div class="fields">${field('תאריך תשלום', html`<input type="date" name="paymentDate" required value="${today()}">`)}${field('אמצעי', html`<select name="method">${options(METHODS, 'bank_transfer')}</select>`)}
-          ${field('אסמכתה (מס׳ המחאה/העברה)', html`<input name="reference" maxlength="80">`)}${field('שם המשלם', html`<input name="payerName" maxlength="80">`)}</div>
-          <h2>שיוך לחיובים</h2><p class="muted">ההצעה: חיובים שמועדם הגיע, הישן קודם; בהסדר – רק תשלומי הסדר שמועדם הגיע. חיוב מיוחד משויך רק אם תבחרו בו. כל יתרה נשמרת כזכות.</p>
-          <div id="split">${table(['חיוב', 'מועד', ['פתוח', 'num'], 'סכום לשיוך (₪)'], charges.map((c) => {
-            const s = sug.allocations.find((x) => x.chargeId === c.id);
-            return html`<tr><td>${c.description} ${c.plan_id ? tag('בהסדר', 'violet') : ''} ${c.kind === 'special' ? tag('חיוב מיוחד', 'amber') : ''}</td><td>${fmtDate(c.due_date)}</td><td class="num">${money(c.open)}</td>
-              <td><input data-alloc name="alloc_${c.id}" inputmode="decimal" value="${s ? toInput(s.amount) : ''}" aria-label="סכום לשיוך ל${c.description}"></td></tr>`;
-          }), 'אין חיובים פתוחים – כל הסכום יישמר כזכות (מקדמה)')}</div>
-          <p id="split-sum" class="muted" aria-live="polite"></p>${field('הערה', html`<input name="note" maxlength="200">`)}
-          <div class="actions"><button class="primary">רישום והפקת קבלה</button><a class="btn" href="/admin/apartments/${id}">ביטול</a></div></form>` : ''}`));
+      const t0 = await one(pool, `SELECT monthly_fee FROM apartment_terms WHERE apartment_id=$1 ORDER BY effective_month DESC LIMIT 1`, [id]);
+      const openTotal = charges.reduce((x, c) => x + c.open, 0);
+      const chips: [string, number][] = [];
+      if (st.overdue + st.dueToday > 0) chips.push(['כל החוב שמועדו הגיע', st.overdue + st.dueToday]);
+      if (t0?.monthly_fee) chips.push(['חודש אחד', t0.monthly_fee]);
+      if (openTotal > 0 && openTotal !== st.overdue + st.dueToday) chips.push(['כל היתרה הפתוחה', openTotal]);
+      res.send(page(req, 'רישום תשלום', html`<a class="back" href="/admin/apartments/${id}">${icon('arrow')}<span>דירה ${a.number} · משפחת ${a.family_name}</span></a>
+        <div class="heading"><div><h1>רישום תשלום שהתקבל</h1><p>הכסף כבר התקבל – כאן רק רושמים ומפיקים קבלה.</p></div></div>
+        ${replaces > 0 ? html`<div class="flash ok">${icon('history')}<span>זהו תשלום חלופי לתשלום #${replaces} שסומן "לא שולם".</span></div>` : ''}
+        <form method="post" action="/admin/apartments/${id}/payments" class="stack" id="split" data-suggest-url="/admin/apartments/${id}/suggest">${csrf(req)}${replaces > 0 ? html`<input type="hidden" name="replaces" value="${replaces}">` : ''}
+          <div class="card step"><h2><span class="stepnum">1</span>כמה התקבל?</h2>
+            <div class="amount-row"><span class="currency">₪</span><input id="amount" name="amount" inputmode="decimal" required autocomplete="off" placeholder="0.00" value="${amount ? toInput(amount) : ''}" aria-label="סכום שהתקבל בשקלים" class="amount-input"></div>
+            ${chips.length ? html`<div class="chips">${chips.map(([l, v]) => html`<button type="button" class="chip" data-set-amount="${toInput(v)}">${l} · ${money(v)}</button>`)}</div>` : ''}
+            <div class="fields">${field('תאריך תשלום', html`<input type="date" name="paymentDate" required value="${today()}">`)}${field('אמצעי תשלום', html`<select name="method">${options(METHODS, 'bank_transfer')}</select>`)}</div>
+            <details><summary>פרטים נוספים (לא חובה)</summary><div class="fields">${field('אסמכתה (מס׳ המחאה/העברה)', html`<input name="reference" maxlength="80">`)}${field('שם המשלם', html`<input name="payerName" maxlength="80">`)}${field('הערה', html`<input name="note" maxlength="200">`)}</div></details></div>
+          <div class="card step"><h2><span class="stepnum">2</span>על מה התשלום?</h2>
+            <p class="muted">המערכת מחלקת לבד: החוב הישן קודם, ובהסדר רק תשלומים שמועדם הגיע. חיוב מיוחד – רק אם תבחרו. מה שנשאר נשמר כזכות לדירה.</p>
+            ${table(['חיוב', 'מועד', ['פתוח', 'num'], 'סכום לשיוך (₪)'], charges.map((c) => {
+              const sg = sug.allocations.find((x) => x.chargeId === c.id);
+              return html`<tr><td>${c.description} ${c.plan_id ? tag('בהסדר', 'violet') : ''} ${c.kind === 'special' ? tag('חיוב מיוחד', 'amber') : ''}</td><td>${fmtDate(c.due_date)}</td><td class="num">${money(c.open)}</td>
+                <td><div class="alloc-cell"><input data-alloc name="alloc_${c.id}" inputmode="decimal" value="${sg ? toInput(sg.amount) : ''}" aria-label="סכום לשיוך ל${c.description}" placeholder="0"><button type="button" class="btn ghost small" data-fill="${toInput(c.open)}" aria-label="לשייך את כל ${c.description}">מלא</button></div></td></tr>`;
+            }), 'אין חיובים פתוחים – כל הסכום יישמר כזכות (מקדמה)')}
+            <div class="split-bar"><p id="split-sum" aria-live="polite"></p><button type="button" class="btn ghost small" data-auto-split>${icon('history')}<span>חלוקה אוטומטית מחדש</span></button></div></div>
+          <div class="sticky-actions"><button class="primary big">${icon('check')}<span>רישום והפקת קבלה</span></button><a class="btn" href="/admin/apartments/${id}">ביטול</a></div></form>`));
     } catch (e) { next(e); }
   });
   app.post('/admin/apartments/:id/payments', action(async (req, res) => {
@@ -303,7 +345,7 @@ export function adminRoutes(app: Express) {
       const apts = await q(pool, 'SELECT id, number, family_name FROM apartments WHERE archived_at IS NULL ORDER BY length(number), number');
       res.send(page(req, 'חיובים מיוחדים', html`<h1>חיובים מיוחדים</h1><p>תיקון מעלית, איטום גג, שיפוץ – חיוב לדיירים (שונה מהוצאה ששולמה לספק). חיוב מיוחד נשאר פתוח עד שישולם.</p>
         ${table(['#', 'נושא', 'מטרה', 'מועד', ['לדירה', 'num'], 'דירות', ['פתוח', 'num']], list.map((s) => html`<tr><td>${s.id}</td><td>${s.title}</td><td>${s.purpose}</td><td>${fmtDate(s.due_date)}</td><td class="num">${money(s.amount)}</td><td>${s.apts}</td><td class="num">${money(s.open)}</td></tr>`), 'עדיין לא נוצרו חיובים מיוחדים')}
-        <div class="card"><h2>חיוב מיוחד חדש</h2><form method="post" action="/admin/assessments" class="stack">${csrf(req)}<div class="fields">
+        <div class="card" id="new"><h2>חיוב מיוחד חדש</h2><form method="post" action="/admin/assessments" class="stack">${csrf(req)}<div class="fields">
           ${field('נושא (יופיע בקבלה)', html`<input name="title" required maxlength="80" placeholder="תיקון מעלית">`)}${field('מטרה ופירוט', html`<input name="purpose" required maxlength="200">`)}
           ${field('סכום לכל דירה (₪)', html`<input name="amount" required inputmode="decimal">`)}${field('מועד תשלום', html`<input type="date" name="dueDate" required>`)}</div>
           <fieldset><legend>דירות</legend><label class="check"><input type="checkbox" name="all" value="1" checked> כל הדירות הפעילות</label>
