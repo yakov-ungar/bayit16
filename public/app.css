@@ -489,3 +489,10 @@ a.list-item:hover { border-color: var(--brand); }
   .list-item .batch-progress { flex: 1; }
 }
 .dz-size { direction: ltr; unicode-bidi: isolate; } .dz-name { unicode-bidi: plaintext; }
+/* sign-in pages: switch between resident / admin sign-in from the top corner */
+.bare-top { display: flex; justify-content: flex-end; padding: calc(.9rem + var(--safe-t)) max(1rem, env(safe-area-inset-left)) 0 max(1rem, env(safe-area-inset-right)); }
+.demo-banner + .bare-top { padding-top: .9rem; }
+.corner-switch { display: inline-flex; align-items: center; gap: .45rem; min-height: 40px; padding: .45rem .95rem; border-radius: 999px; border: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 85%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: var(--muted); font-weight: 600; font-size: .88rem; text-decoration: none; box-shadow: var(--shadow); transition: color .15s, border-color .15s; }
+.corner-switch .ico { width: 18px; height: 18px; }
+.corner-switch:hover { color: var(--brand); border-color: var(--brand); }
+.bare-top + .auth { padding-top: 1rem; }

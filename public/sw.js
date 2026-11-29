@@ -1,9 +1,9 @@
 /* בית 16 service worker.
  * Privacy rule: only public design assets are cached. Pages, receipts, files and anything behind a
  * login always go to the network and are never stored on the device (shared kiosk computers). */
-const VERSION = 'b16-static-v6';
+const VERSION = 'b16-static-v7';
 const PRECACHE = [
-  '/static/app.css?v=6', '/static/app.js?v=4', '/static/offline.html',
+  '/static/app.css?v=7', '/static/app.js?v=4', '/static/offline.html',
   '/static/fonts/heebo-hebrew-wght-normal.woff2', '/static/fonts/heebo-latin-wght-normal.woff2',
   '/static/icons/icon-192.png', '/static/icons/favicon.svg',
 ];

@@ -87,18 +87,19 @@ function head(title: string): Raw {
 <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/static/icons/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
 <link rel="preload" href="/static/fonts/heebo-hebrew-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-<title>${title} · בית 16</title><link rel="stylesheet" href="/static/app.css?v=6"></head>`;
+<title>${title} · בית 16</title><link rel="stylesheet" href="/static/app.css?v=7"></head>`;
 }
 const brand = html`<div class="brand"><span class="mark" aria-hidden="true">16</span><div><b>בית 16</b><small>יהודה המכבי 16 · כניסה ג׳</small></div></div>`;
 
-export function page(req: Request, title: string, body: Raw, opts: { bare?: boolean } = {}): string {
+export function page(req: Request, title: string, body: Raw, opts: { bare?: boolean; corner?: { href: string; label: string; icon: string } } = {}): string {
   const s = (req as any).session;
   const flash = (req as any).flash as { ok?: string; err?: string } | undefined;
   const flashHtml = html`${flash?.ok ? html`<div class="flash ok" role="status">${icon('check')}<span>${flash.ok}</span></div>` : ''}${flash?.err ? html`<div class="flash err" role="alert">${icon('alert')}<span>${flash.err}</span></div>` : ''}`;
   const demo = isDemo() ? html`<div class="demo-banner">מצב הדגמה · כל הנתונים בדויים · קבלות מסומנות "הדגמה"</div>` : '';
   const script = html`<script src="/static/app.js?v=4" defer></script>`;
   if (opts.bare || !s) {
-    return html`${head(title)}<body class="bare">${demo}<main id="main" class="auth">${brand}${flashHtml}${body}</main>${script}</body></html>`.s;
+    const corner = opts.corner ? html`<div class="bare-top"><a class="corner-switch" href="${opts.corner.href}">${icon(opts.corner.icon)}<span>${opts.corner.label}</span></a></div>` : '';
+    return html`${head(title)}<body class="bare">${demo}${corner}<main id="main" class="auth">${brand}${flashHtml}${body}</main>${script}</body></html>`.s;
   }
   const admin = s.userType === 'admin';
   const nav = admin ? ADMIN_NAV : RESIDENT_NAV;

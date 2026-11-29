@@ -39,7 +39,7 @@ export function residentRoutes(app: Express) {
         ${field('מספר דירה', html`<input name="door" required maxlength="6" inputmode="numeric" autocomplete="off">`)}
         <button class="primary" type="submit">שליחת קישור כניסה לדוא״ל</button></form>
       <p class="muted" style="margin-top:1rem">במחשב משותף: בסיום יש ללחוץ על "יציאה". המערכת מתנתקת לבד אחרי ${config.residentIdleMinutes} דקות ללא פעילות.</p>
-      <p><a href="/admin/login">כניסת מנהל</a></p></div>`, { bare: true }));
+      </div>`, { bare: true, corner: { href: '/admin/login', label: 'כניסת מנהל', icon: 'shield' } }));
   });
 
   app.post('/login', async (req, res, next) => {

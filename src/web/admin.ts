@@ -41,7 +41,7 @@ export function adminRoutes(app: Express) {
       <form method="post" action="/admin/login" class="stack" autocomplete="off">${csrf(req)}
       ${field('דוא״ל', html`<input type="email" name="email" required autocomplete="username">`)}
       ${field('סיסמה', html`<span class="pw-wrap"><input type="password" name="password" id="admin-pw" required autocomplete="current-password"><button type="button" class="iconbtn pw-toggle" data-pw-toggle="admin-pw" aria-label="הצגת הסיסמה" aria-pressed="false">${icon('eye')}</button></span>`)}
-      <button class="primary">כניסה</button></form><p><a href="/login">כניסת דיירים</a></p></div>`, { bare: true }));
+      <button class="primary">כניסה</button></form></div>`, { bare: true, corner: { href: '/login', label: 'כניסת דיירים', icon: 'home' } }));
   });
   app.post('/admin/login', async (req, res, next) => {
     try {
