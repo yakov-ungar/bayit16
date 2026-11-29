@@ -6,3 +6,4 @@ backups/
 private/
 *.pdf
 !test/fixtures/*.pdf
+preview/
