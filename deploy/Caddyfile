@@ -1,0 +1,5 @@
+# Automatic HTTPS (Let's Encrypt). DOMAIN comes from .env; its DNS A record must point at this server.
+{$DOMAIN} {
+	encode gzip
+	reverse_proxy web:3000
+}

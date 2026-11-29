@@ -6,6 +6,7 @@ RUN npm ci
 COPY . .
 RUN npm run build && npm prune --omit=dev
 ENV APP_MODE=production NODE_ENV=production
+RUN mkdir -p /data/storage && chown -R node:node /data
 USER node
 EXPOSE 3000
 CMD ["node", "dist/src/server.js"]

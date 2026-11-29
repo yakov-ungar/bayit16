@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# One-time setup of בית 16 on a fresh Ubuntu 22.04+/Debian 12 server.
+# Run from the cloned project folder:   sudo bash scripts/server-setup.sh
+# It installs Docker, writes .env (secrets generated here, never printed), starts Postgres + web +
+# worker + Caddy (automatic HTTPS), creates the first admin, and schedules nightly backups.
+# Safe to re-run: an existing .env is kept.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+PROJECT_DIR="$(pwd)"
+
+[ "$(id -u)" = "0" ] || { echo "Please run with sudo: sudo bash scripts/server-setup.sh"; exit 1; }
+. /etc/os-release
+case "$ID" in ubuntu|debian) ;; *) echo "This script supports Ubuntu/Debian only (found: $ID)."; exit 1;; esac
+
+ask() { local prompt="$1" def="${2:-}" v; read -r -p "$prompt${def:+ [$def]}: " v; echo "${v:-$def}"; }
+
+echo "== 1/6 Installing Docker (official convenience script from get.docker.com) =="
+if ! command -v docker >/dev/null 2>&1; then
+  apt-get update -y && apt-get install -y ca-certificates curl
+  curl -fsSL https://get.docker.com | sh
+fi
+docker compose version >/dev/null
+
+echo "== 2/6 Configuration =="
+if [ -f .env ]; then
+  echo ".env already exists – keeping it (delete it to reconfigure)."
+else
+  DOMAIN=$(ask "Domain name for the site (its DNS A record must point to this server), e.g. bayit16.example.org")
+  [ -n "$DOMAIN" ] || { echo "A domain is required for HTTPS."; exit 1; }
+  echo "Mode: 'demo' = fictional data for review (no real email is sent); 'production' = real use."
+  MODE=$(ask "Mode (demo/production)" "demo")
+  SMTP_URL=""; MAIL_FROM=""; MAIL_MODE="devbox"
+  if [ "$MODE" = "production" ]; then
+    MAIL_MODE="smtp"
+    echo "SMTP connection string, e.g. smtps://user:app-password@smtp.example.com:465 (input hidden)"
+    read -r -s -p "SMTP_URL: " SMTP_URL; echo
+    [ -n "$SMTP_URL" ] || { echo "Production needs SMTP for sign-in links and reminders."; exit 1; }
+    MAIL_FROM=$(ask "Sender address, e.g. ועד בית 16 <committee@example.org>")
+  else
+    MODE="demo"
+  fi
+  umask 077
+  cat > .env <<ENV
+APP_MODE=$MODE
+DOMAIN=$DOMAIN
+BASE_URL=https://$DOMAIN
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
+MAIL_MODE=$MAIL_MODE
+SMTP_URL=$SMTP_URL
+MAIL_FROM="$MAIL_FROM"
+MAIL_MAX_PER_MINUTE=20
+MAX_UPLOAD_MB=10
+ENV
+  echo ".env written (permissions 600)."
+fi
+set -a; . ./.env; set +a
+
+echo "== 3/6 Firewall =="
+if command -v ufw >/dev/null 2>&1; then ufw allow OpenSSH >/dev/null; ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; ufw --force enable >/dev/null; echo "ufw: SSH, 80, 443 allowed"; else echo "ufw not installed – make sure only ports 22, 80, 443 are open."; fi
+
+echo "== 4/6 Building and starting (first build takes a few minutes) =="
+docker compose up -d --build
+for i in $(seq 1 60); do docker compose exec -T web node -e "fetch('http://localhost:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" 2>/dev/null && break; sleep 3; done
+docker compose exec -T web node -e "fetch('http://localhost:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" || { echo "The web container did not become healthy. See: docker compose logs web"; exit 1; }
+echo "web is up."
+
+echo "== 5/6 Data and first admin =="
+if [ "$APP_MODE" = "demo" ]; then
+  docker compose exec -T web node dist/src/cli.js seed-demo || echo "(demo data already present)"
+else
+  echo "Create the committee admin account (password at least 12 characters; typed text is visible – make sure nobody is watching):"
+  docker compose exec web node dist/src/cli.js create-admin
+fi
+
+echo "== 6/6 Nightly backup at 02:30 =="
+cat > /etc/cron.d/bayit16-backup <<CRON
+30 2 * * * root cd $PROJECT_DIR && bash scripts/docker-backup.sh /var/backups/bayit16 >> /var/log/bayit16-backup.log 2>&1
+CRON
+chmod 644 /etc/cron.d/bayit16-backup
+bash scripts/docker-backup.sh /var/backups/bayit16 >/dev/null && echo "first backup done in /var/backups/bayit16"
+
+echo
+echo "Done. Open https://$DOMAIN  (admin: https://$DOMAIN/admin/login)"
+[ "$APP_MODE" = "demo" ] && echo "Demo mode: the demo admin login was printed above. Sign-in links appear at /admin/dev-mailbox."
+echo "Useful: docker compose ps | docker compose logs -f web | docker compose pull && docker compose up -d --build (after git pull)"

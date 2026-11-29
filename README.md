@@ -80,15 +80,31 @@ See `.env.example`. These are safe examples. Real secrets go only in `.env` or t
 
 ## Deployment (one building)
 
-1. Get a small Linux VPS with Docker. Copy the project, create `.env` (`APP_MODE=production`, `BASE_URL=https://…`, `MAIL_MODE=smtp`, `SMTP_URL`, `MAIL_FROM`, `POSTGRES_PASSWORD`) and run `docker compose up -d --build`.
-2. Put TLS in front of `127.0.0.1:3000`, for example with Caddy: `bayit16.example.org { reverse_proxy 127.0.0.1:3000 }`.
-3. Create the admin: `docker compose run --rm web node dist/src/cli.js create-admin` (interactive).
-4. Schedule a nightly backup and copy it off the server, encrypted: `docker compose exec web sh -c 'DATABASE_URL=$DATABASE_URL STORAGE_DIR=/data/storage BACKUP_DIR=/data/backups bash scripts/backup.sh'`.
-5. Test a restore into a scratch database once a quarter with `scripts/restore.sh` and `scripts/verify-restore.sh`. This procedure was run and verified on the demo dataset.
+On a fresh Ubuntu 22.04+ or Debian 12 server whose domain already points at it (a DNS A record):
 
-You can also skip Docker: install Node 22 and Postgres 16, run `npm ci && npm run build`, then run `node dist/src/server.js` and `node dist/src/worker.js` under systemd.
+```bash
+git clone https://github.com/yakov-ungar/bayit16 && cd bayit16
+sudo bash scripts/server-setup.sh
+```
 
-**Do not deploy, connect real SMTP or load real residents until the project owner authorizes it.**
+The script:
+1. Installs Docker.
+2. Asks for the domain and the mode. **demo** uses fictional data and the test mailbox; **production** asks for SMTP details, with the input hidden.
+3. Writes `.env` with a generated database password (permissions 600, never printed).
+4. Opens ports 22, 80 and 443 in ufw.
+5. Starts Postgres, web, worker and Caddy, which gets the HTTPS certificate automatically.
+6. Seeds the demo data or creates the admin.
+7. Schedules a nightly backup (02:30) to `/var/backups/bayit16`, keeping 30. Copy those off the server, encrypted.
+
+It is safe to re-run, and an existing `.env` is kept.
+
+- **Update after a `git pull`:** `docker compose up -d --build`
+- **Logs:** `docker compose logs -f web`
+- **Restore:** `pg_restore` the `db.dump` into the `db` container and untar `storage.tgz` into the storage volume. Test this once a quarter.
+
+You can also skip Docker: install Node 22 and Postgres 16, run `npm ci && npm run build`, then run `node dist/src/server.js` and `node dist/src/worker.js` under systemd behind any HTTPS proxy. In that case use `scripts/backup.sh`, `scripts/restore.sh` and `scripts/verify-restore.sh`, which were verified end to end on the demo data.
+
+**Do not switch to production mode, connect real SMTP or load real residents until the project owner authorizes it.**
 
 ## How the important rules are implemented
 

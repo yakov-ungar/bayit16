@@ -1,5 +1,6 @@
 # Single-building deployment: Postgres + web + background worker on one small VPS.
-# Put a TLS reverse proxy (e.g. Caddy) in front of port 3000 and set BASE_URL to the https address.
+# Caddy (below) terminates HTTPS for DOMAIN and forwards to the web container.
+# First-time setup on a fresh Ubuntu/Debian server: sudo bash scripts/server-setup.sh
 services:
   db:
     image: postgres:16
@@ -30,6 +31,18 @@ services:
     command: ["node", "dist/src/worker.js"]
     volumes: [storage:/data/storage]
     depends_on: [db]
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    env_file: .env
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [web]
 volumes:
   pgdata:
   storage:
+  caddy_data:
+  caddy_config:
