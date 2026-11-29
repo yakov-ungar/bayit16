@@ -98,9 +98,16 @@ if [ "$PROXY" = "nginx" ]; then
     if ! nginx -t 2>/dev/null; then rm -f /etc/nginx/sites-enabled/bayit16; nginx -t; echo "nginx config test failed – site removed, nothing reloaded"; exit 1; fi
     systemctl reload nginx
   fi
-  command -v certbot >/dev/null 2>&1 || { apt-get update -y && apt-get install -y certbot python3-certbot-nginx; }
+  # certbot may already be installed (for other sites) without its nginx plugin
+  if ! command -v certbot >/dev/null 2>&1 || ! certbot plugins 2>/dev/null | grep -q '^\* nginx'; then
+    case "$(readlink -f "$(command -v certbot 2>/dev/null || echo none)")" in
+      /snap/*) echo "certbot comes from snap; its nginx plugin should be built in – run: snap refresh certbot";;
+      *) apt-get update -y && apt-get install -y certbot python3-certbot-nginx;;
+    esac
+  fi
+  certbot plugins 2>/dev/null | grep -q '^\* nginx' || { echo "certbot's nginx plugin is still missing. Output of 'certbot plugins':"; certbot plugins || true; exit 1; }
   certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos --register-unsafely-without-email --redirect --keep-until-expiring \
-    || { echo "Certificate request failed. Check that $DOMAIN resolves to this server and port 80 is open in the provider firewall."; exit 1; }
+    || { echo "Certificate request failed. Details: /var/log/letsencrypt/letsencrypt.log. Check that $DOMAIN resolves to this server and port 80 is open in the provider firewall."; exit 1; }
 fi
 
 echo "== 5/6 Data and first admin =="
