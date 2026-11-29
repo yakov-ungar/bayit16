@@ -55,14 +55,49 @@ ENV
 fi
 set -a; . ./.env; set +a
 
+# Reverse proxy: reuse an existing nginx (other sites keep working), else use the bundled Caddy.
+port_owner() { ss -ltnpH "( sport = :$1 )" 2>/dev/null | grep -o '(("[^"]*"' | head -1 | tr -d '("'; }
+OWNER80=$(port_owner 80)
+if [ -z "${PROXY:-}" ]; then
+  if [ "$OWNER80" = "nginx" ]; then PROXY=nginx
+  elif [ -z "$OWNER80" ] && [ -z "$(port_owner 443)" ]; then PROXY=caddy
+  else echo "Port 80/443 is used by '$OWNER80'. Stop it, or put this site behind it manually (see deploy/nginx-site.conf.template)."; exit 1; fi
+  echo "PROXY=$PROXY" >> .env
+fi
+if [ -z "${WEB_PORT:-}" ]; then
+  WEB_PORT=3016; while [ -n "$(port_owner $WEB_PORT)" ]; do WEB_PORT=$((WEB_PORT+1)); done
+  echo "WEB_PORT=$WEB_PORT" >> .env
+fi
+COMPOSE="docker compose"; [ "$PROXY" = "caddy" ] && COMPOSE="docker compose --profile caddy"
+echo "Reverse proxy: $PROXY · app on 127.0.0.1:$WEB_PORT"
+
 echo "== 3/6 Firewall =="
-if command -v ufw >/dev/null 2>&1; then ufw allow OpenSSH >/dev/null; ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; ufw --force enable >/dev/null; echo "ufw: SSH, 80, 443 allowed"; else echo "ufw not installed – make sure only ports 22, 80, 443 are open."; fi
+if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; echo "ufw: 80, 443 allowed (existing rules untouched)";
+elif command -v ufw >/dev/null 2>&1; then echo "ufw is installed but inactive – not enabling it automatically on a server that already hosts other services."; else echo "ufw not installed – make sure only ports 22, 80, 443 are open."; fi
 
 echo "== 4/6 Building and starting (first build takes a few minutes) =="
-docker compose up -d --build
+[ "$PROXY" = "nginx" ] && docker compose rm -sf caddy >/dev/null 2>&1 || true
+$COMPOSE up -d --build
 for i in $(seq 1 60); do docker compose exec -T web node -e "fetch('http://localhost:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" 2>/dev/null && break; sleep 3; done
 docker compose exec -T web node -e "fetch('http://localhost:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" || { echo "The web container did not become healthy. See: docker compose logs web"; exit 1; }
 echo "web is up."
+
+if [ "$PROXY" = "nginx" ]; then
+  echo "== nginx site for $DOMAIN =="
+  SITE=/etc/nginx/sites-available/bayit16
+  sed -e "s/__DOMAIN__/$DOMAIN/g" -e "s/__WEB_PORT__/$WEB_PORT/g" deploy/nginx-site.conf.template > "$SITE.new"
+  if [ -f "$SITE" ] && grep -q "ssl_certificate" "$SITE"; then
+    echo "existing nginx site already has HTTPS – leaving it as is"; rm -f "$SITE.new"
+  else
+    mv "$SITE.new" "$SITE"
+    ln -sf "$SITE" /etc/nginx/sites-enabled/bayit16
+    if ! nginx -t 2>/dev/null; then rm -f /etc/nginx/sites-enabled/bayit16; nginx -t; echo "nginx config test failed – site removed, nothing reloaded"; exit 1; fi
+    systemctl reload nginx
+  fi
+  command -v certbot >/dev/null 2>&1 || { apt-get update -y && apt-get install -y certbot python3-certbot-nginx; }
+  certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos --register-unsafely-without-email --redirect --keep-until-expiring \
+    || { echo "Certificate request failed. Check that $DOMAIN resolves to this server and port 80 is open in the provider firewall."; exit 1; }
+fi
 
 echo "== 5/6 Data and first admin =="
 if [ "$APP_MODE" = "demo" ]; then
@@ -82,4 +117,4 @@ bash scripts/docker-backup.sh /var/backups/bayit16 >/dev/null && echo "first bac
 echo
 echo "Done. Open https://$DOMAIN  (admin: https://$DOMAIN/admin/login)"
 [ "$APP_MODE" = "demo" ] && echo "Demo mode: the demo admin login was printed above. Sign-in links appear at /admin/dev-mailbox."
-echo "Useful: docker compose ps | docker compose logs -f web | docker compose pull && docker compose up -d --build (after git pull)"
+echo "Useful: $COMPOSE ps | docker compose logs -f web | docker compose pull && docker compose up -d --build (after git pull)"

@@ -91,8 +91,8 @@ The script:
 1. Installs Docker.
 2. Asks for the domain and the mode. **demo** uses fictional data and the test mailbox; **production** asks for SMTP details, with the input hidden.
 3. Writes `.env` with a generated database password (permissions 600, never printed).
-4. Opens ports 22, 80 and 443 in ufw.
-5. Starts Postgres, web, worker and Caddy, which gets the HTTPS certificate automatically.
+4. Allows ports 80 and 443 if ufw is already active. It never switches ufw on by itself.
+5. Starts Postgres, web and worker. If nginx already serves ports 80/443 (other sites on the server), it adds an nginx site for this domain and a certbot certificate, leaving the other sites untouched. Otherwise it starts the bundled Caddy, which gets the certificate automatically.
 6. Seeds the demo data or creates the admin.
 7. Schedules a nightly backup (02:30) to `/var/backups/bayit16`, keeping 30. Copy those off the server, encrypted.
 
