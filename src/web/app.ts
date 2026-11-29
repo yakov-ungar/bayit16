@@ -8,7 +8,7 @@ import { config, isProd } from '../lib/config.js';
 import { UserError } from '../lib/errors.js';
 import { randomToken } from '../lib/passwords.js';
 import { loadSession, Session } from '../services/auth.js';
-import { page, html } from './html.js';
+import { page, html, notFound } from './html.js';
 import { residentRoutes } from './resident.js';
 import { adminRoutes } from './admin.js';
 import { sharedRoutes } from './shared.js';
@@ -103,7 +103,7 @@ export function createApp() {
   residentRoutes(app);
   adminRoutes(app);
 
-  app.use((req, res) => res.status(404).send(page(req, 'לא נמצא', html`<h1>הדף לא נמצא</h1><p>ייתכן שהקישור שגוי או שאין לכם הרשאה לצפות בו.</p><p><a href="/">חזרה</a></p>`)));
+  app.use((req, res) => res.status(404).send(page(req, 'לא נמצא', notFound())));
   app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
     if (err?.code === 'LIMIT_FILE_SIZE') { setFlash(res, { err: `הקובץ גדול מדי (מקסימום ${Math.round(config.maxUploadBytes / 1048576)}MB)` }); return res.redirect(303, req.get('referer') || '/'); }
     if (err instanceof UserError) return res.status(err.status).send(page(req, 'שגיאה', html`<h1>לא ניתן להשלים את הפעולה</h1><p>${err.message}</p><p><a href="/">חזרה לדף הראשי</a></p>`));

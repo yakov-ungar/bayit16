@@ -133,6 +133,72 @@
     });
   });
 
+  // ---- upload fields: Hebrew drop zone with file name/size and a clear button
+  document.querySelectorAll('[data-dropzone]').forEach(function (dz) {
+    var input = dz.querySelector('input[type="file"]');
+    var box = dz.querySelector('.dz-file');
+    var show = function () {
+      var f = input.files && input.files[0];
+      dz.classList.toggle('has-file', !!f);
+      if (box) box.hidden = !f;
+      if (f) {
+        dz.querySelector('.dz-name').textContent = f.name;
+        var kb = f.size / 1024;
+        dz.querySelector('.dz-size').textContent = kb > 1024 ? (kb / 1024).toFixed(1) + ' MB' : Math.max(1, Math.round(kb)) + ' KB';
+      }
+    };
+    input.addEventListener('change', show);
+    ['dragenter', 'dragover'].forEach(function (ev) { dz.addEventListener(ev, function (e) { e.preventDefault(); dz.classList.add('drag'); }); });
+    ['dragleave', 'drop'].forEach(function (ev) { dz.addEventListener(ev, function () { dz.classList.remove('drag'); }); });
+    dz.addEventListener('drop', function (e) {
+      e.preventDefault();
+      if (e.dataTransfer && e.dataTransfer.files.length) { try { input.files = e.dataTransfer.files; } catch (err) {} show(); }
+    });
+    var clear = dz.querySelector('.dz-clear');
+    if (clear) clear.addEventListener('click', function () { input.value = ''; show(); input.focus(); });
+  });
+
+  // ---- show / hide password
+  document.querySelectorAll('[data-pw-toggle]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var i = document.getElementById(b.getAttribute('data-pw-toggle'));
+      if (!i) return;
+      var show = i.type === 'password';
+      i.type = show ? 'text' : 'password';
+      b.setAttribute('aria-pressed', String(show));
+      b.setAttribute('aria-label', show ? 'הסתרת הסיסמה' : 'הצגת הסיסמה');
+    });
+  });
+
+  // ---- template variables: click to insert at the cursor
+  document.querySelectorAll('[data-insert]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var t = document.getElementById(b.getAttribute('data-target'));
+      if (!t) return;
+      var v = b.getAttribute('data-insert'), st = t.selectionStart || t.value.length, en = t.selectionEnd || st;
+      t.value = t.value.slice(0, st) + v + t.value.slice(en);
+      t.focus(); t.selectionStart = t.selectionEnd = st + v.length;
+    });
+  });
+
+  // ---- date range shortcuts: <button data-from="…" data-to="…" data-form="#id">
+  document.querySelectorAll('[data-from][data-to]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var f = document.querySelector(b.getAttribute('data-form'));
+      if (!f) return;
+      f.querySelector('[name="from"]').value = b.getAttribute('data-from');
+      f.querySelector('[name="to"]').value = b.getAttribute('data-to');
+      if (b.hasAttribute('data-submit')) f.submit();
+    });
+  });
+
+  // ---- "all apartments" switch disables the individual list
+  document.querySelectorAll('[data-all-toggle]').forEach(function (cb) {
+    var target = document.querySelector(cb.getAttribute('data-all-toggle'));
+    var sync = function () { if (target) { target.setAttribute('aria-disabled', String(cb.checked)); } };
+    cb.addEventListener('change', sync); sync();
+  });
+
   // ---- PWA: service worker (static assets only) + install button
   if ('serviceWorker' in navigator && window.isSecureContext) {
     window.addEventListener('load', function () { navigator.serviceWorker.register('/sw.js').catch(function () {}); });

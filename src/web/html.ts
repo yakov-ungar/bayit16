@@ -52,6 +52,8 @@ const ICON_PATHS: Record<string, string> = {
   shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
   install: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 7v7"/><path d="m9 11 3 3 3-3"/><path d="M11 18h2"/>',
   arrow: '<path d="m10 6-6 6 6 6"/><path d="M4 12h16"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
 };
 export function icon(name: string, cls = 'ico'): Raw {
   return raw(`<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICON_PATHS[name] ?? ''}</svg>`);
@@ -85,7 +87,7 @@ function head(title: string): Raw {
 <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/static/icons/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
 <link rel="preload" href="/static/fonts/heebo-hebrew-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-<title>${title} · בית 16</title><link rel="stylesheet" href="/static/app.css?v=3"></head>`;
+<title>${title} · בית 16</title><link rel="stylesheet" href="/static/app.css?v=6"></head>`;
 }
 const brand = html`<div class="brand"><span class="mark" aria-hidden="true">16</span><div><b>בית 16</b><small>יהודה המכבי 16 · כניסה ג׳</small></div></div>`;
 
@@ -94,7 +96,7 @@ export function page(req: Request, title: string, body: Raw, opts: { bare?: bool
   const flash = (req as any).flash as { ok?: string; err?: string } | undefined;
   const flashHtml = html`${flash?.ok ? html`<div class="flash ok" role="status">${icon('check')}<span>${flash.ok}</span></div>` : ''}${flash?.err ? html`<div class="flash err" role="alert">${icon('alert')}<span>${flash.err}</span></div>` : ''}`;
   const demo = isDemo() ? html`<div class="demo-banner">מצב הדגמה · כל הנתונים בדויים · קבלות מסומנות "הדגמה"</div>` : '';
-  const script = html`<script src="/static/app.js?v=3" defer></script>`;
+  const script = html`<script src="/static/app.js?v=4" defer></script>`;
   if (opts.bare || !s) {
     return html`${head(title)}<body class="bare">${demo}<main id="main" class="auth">${brand}${flashHtml}${body}</main>${script}</body></html>`.s;
   }
@@ -165,3 +167,37 @@ export function actionsMenu(content: Raw, label = 'פעולות') {
 export function sectionNav(items: [href: string, label: string][]) {
   return html`<nav class="section-nav" aria-label="קפיצה לאזור בדף">${items.map(([h, l]) => html`<a href="${h}">${l}</a>`)}</nav>`;
 }
+
+const HEB_MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
+/** Hebrew month picker (value "YYYY-MM"), replaces the browser's English <input type=month>. */
+export function monthSelect(name: string, selected: string, o: { from?: string; months?: number; required?: boolean; label?: string } = {}) {
+  const sel = selected.slice(0, 7);
+  const [sy, sm] = (o.from ?? sel).slice(0, 7).split('-').map(Number);
+  const startIdx = sy * 12 + (sm - 1) - (o.from ? 0 : 24);
+  const count = o.months ?? 36;
+  const opts: [string, string][] = [];
+  for (let i = 0; i < count; i++) {
+    const idx = startIdx + i; const y = Math.floor(idx / 12), m = (idx % 12) + 1;
+    opts.push([`${y}-${String(m).padStart(2, '0')}`, `${HEB_MONTHS[m - 1]} ${y}`]);
+  }
+  if (!opts.some(([v]) => v === sel)) opts.push([sel, sel]);
+  return html`<select name="${name}" ${o.required ? raw('required') : ''} ${o.label ? raw(`aria-label="${esc(o.label)}"`) : ''}>${options(opts, sel)}</select>`;
+}
+
+/** Styled upload field in Hebrew: drop zone, chosen file name and size, clear button (enhanced by app.js). */
+export function fileInput(name: string, o: { accept?: string; required?: boolean; hint?: string; label?: string; compact?: boolean } = {}) {
+  const id = `f-${name}-${Math.random().toString(36).slice(2, 8)}`;
+  return html`<div class="dropzone ${o.compact ? 'compact' : ''}" data-dropzone>
+    <input type="file" id="${id}" name="${name}" ${o.accept ? raw(`accept="${esc(o.accept)}"`) : ''} ${o.required ? raw('required') : ''} class="dz-input">
+    <label for="${id}" class="dz-label">${icon('download', 'ico dz-ico')}<span class="dz-text"><b>${o.label ?? 'בחירת קובץ'}</b><small>${o.hint ?? 'או גררו את הקובץ לכאן'}</small></span></label>
+    <div class="dz-file" hidden>${icon('receipt', 'ico')}<span class="dz-name"></span><small class="dz-size"></small><button type="button" class="iconbtn dz-clear" aria-label="הסרת הקובץ שנבחר">${icon('close')}</button></div>
+  </div>`;
+}
+
+/** Friendly "not found / no access" page body. */
+export function notFound(title = 'הדף לא נמצא', text = 'ייתכן שהקישור שגוי או שאין לכם הרשאה לצפות בו.', back = '/') {
+  return html`<div class="card notfound">${icon('search', 'ico ico-lg')}<h1>${title}</h1><p>${text}</p><a class="btn primary" href="${back}">${icon('arrow')}<span>חזרה</span></a></div>`;
+}
+
+/** Back link shown above a page title. */
+export const backLink = (href: string, label: string) => html`<a class="back" href="${href}">${icon('arrow')}<span>${label}</span></a>`;

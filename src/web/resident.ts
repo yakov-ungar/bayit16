@@ -5,7 +5,7 @@ import { fmtDate, fmtDateTime, today } from '../lib/clock.js';
 import { requestLoginLink, consumeLoginToken, createSession, revokeSession } from '../services/auth.js';
 import { apartmentStatus, KIND_LABEL, METHOD_LABEL, SOURCE_LABEL } from '../services/ledger.js';
 import { createTicket, vote, pollResults } from '../services/community.js';
-import { page, html, raw, csrf, money, table, field, tag, empty, Raw, kpi } from './html.js';
+import { page, html, raw, csrf, money, table, field, tag, empty, Raw, kpi, icon, fileInput, notFound, backLink } from './html.js';
 import { action, upload, requireCsrf, SESSION_COOKIE, cookieOpts, setFlash } from './app.js';
 import { requireResident, intParam } from './guards.js';
 import { residentMaySeeDate } from './shared.js';
@@ -46,7 +46,7 @@ export function residentRoutes(app: Express) {
     try {
       await requestLoginLink({ fullName: String(req.body.fullName || ''), address: String(req.body.address || ''), door: String(req.body.door || ''), ip: req.ip || 'unknown' });
       // identical acknowledgement whether or not the details matched
-      res.send(page(req, 'בדקו את הדוא״ל', html`<div class="card"><h1>בדקו את הדוא״ל</h1>
+      res.send(page(req, 'בדקו את הדוא״ל', html`<div class="card"><span class="metric-ico" style="position:static;width:56px;height:56px;margin-bottom:.8rem">${icon('mail', 'ico ico-lg')}</span><h1>בדקו את הדוא״ל</h1>
         <p>אם הפרטים תואמים לרישום אצל הוועד, נשלח קישור כניסה לכתובת הדוא״ל הרשומה. הקישור תקף ל-${config.loginLinkMinutes} דקות ולשימוש אחד.</p>
         <p>לא הגיע מייל? בדקו בתיקיית הספאם, או פנו לישראל כדי לעדכן את כתובת הדוא״ל.</p><p><a class="btn" href="/login">חזרה</a></p></div>`, { bare: true }));
     } catch (e) { next(e); }
@@ -118,15 +118,19 @@ export function residentRoutes(app: Express) {
     try {
       const s = req.session!;
       const list = await q(pool, 'SELECT * FROM tickets WHERE apartment_id=$1 ORDER BY id DESC', [s.apartmentId]);
-      res.send(page(req, 'פניות ורעיונות', html`<div class="heading"><div><h1>פניות ורעיונות</h1><p>דיווח על תקלה או הצעת רעיון לוועד. רק בני הדירה והוועד רואים את הפנייה.</p></div></div>
-        <div class="grid2"><div class="card"><h2>דיווח על תקלה</h2>
-          <form method="post" action="/tickets" enctype="multipart/form-data" class="stack"><input type="hidden" name="_csrf" value="${s.csrf}"><input type="hidden" name="kind" value="fault">
-          ${field('נושא', html`<input name="title" required maxlength="120">`)}${field('תיאור', html`<textarea name="description" required maxlength="3000"></textarea>`)}
-          ${field('תמונה (לא חובה)', html`<input type="file" name="image" accept="image/jpeg,image/png,image/webp">`, `עד ${Math.round(config.maxUploadBytes / 1048576)}MB`)}
-          <button class="primary">שליחת דיווח</button></form></div>
-        <div class="card"><h2>יש לכם רעיון?</h2><form method="post" action="/tickets" enctype="multipart/form-data" class="stack"><input type="hidden" name="_csrf" value="${s.csrf}"><input type="hidden" name="kind" value="idea">
-          ${field('נושא', html`<input name="title" required maxlength="120">`)}${field('הרעיון', html`<textarea name="description" required maxlength="3000"></textarea>`)}<button class="primary">שליחת רעיון</button></form></div></div>
-        <div class="card"><h2>הפניות של הדירה</h2>${table(['#', 'סוג', 'נושא', 'נפתח', 'מצב', ''], list.map((t) => html`<tr><td>${t.id}</td><td>${t.kind === 'fault' ? 'תקלה' : 'רעיון'}</td><td>${t.title}</td><td>${fmtDateTime(t.created_at)}</td><td>${ticketStatus(t.status)}</td><td><a href="/tickets/${t.id}">פרטים</a></td></tr>`), 'עדיין לא נשלחו פניות')}</div>`));
+      const kind = req.query.kind === 'idea' ? 'idea' : 'fault';
+      res.send(page(req, 'פניות ורעיונות', html`<div class="heading"><div><h1>פניות ורעיונות</h1><p>משהו התקלקל בבניין, או שיש לכם רעיון? כתבו לוועד. רק בני הדירה והוועד רואים את הפנייה.</p></div></div>
+        ${list.length ? html`<div class="card"><h2>${icon('history')} הפניות של הדירה</h2><div class="list">${list.map((t) => html`<a class="list-item" href="/tickets/${t.id}"><span class="li-ico ${t.kind === 'fault' ? 'amber' : 'green'}">${icon(t.kind === 'fault' ? 'alert' : 'message')}</span>
+          <span class="li-main"><b>${t.title}</b><small>${t.kind === 'fault' ? 'תקלה' : 'רעיון'} · ${fmtDateTime(t.created_at)}</small></span><span class="li-side">${ticketStatus(t.status)}${icon('arrow', 'ico go')}</span></a>`)}</div></div>` : ''}
+        <div class="card" id="new"><h2>${icon('plus')} פנייה חדשה</h2>
+          <form method="post" action="/tickets" enctype="multipart/form-data" class="stack"><input type="hidden" name="_csrf" value="${s.csrf}">
+            <div class="seg" role="radiogroup" aria-label="סוג הפנייה">
+              <label><input type="radio" name="kind" value="fault" ${kind === 'fault' ? raw('checked') : ''}>${icon('alert')}<span>דיווח על תקלה<small>משהו לא עובד בבניין</small></span></label>
+              <label><input type="radio" name="kind" value="idea" ${kind === 'idea' ? raw('checked') : ''}>${icon('message')}<span>יש לכם רעיון?<small>הצעה לשיפור הבניין</small></span></label></div>
+            ${field('נושא', html`<input name="title" required maxlength="120" placeholder="למשל: נורה שרופה בקומה 2">`)}
+            ${field('פירוט', html`<textarea name="description" required maxlength="3000" placeholder="מה קרה, איפה, ומאז מתי?"></textarea>`)}
+            ${fileInput('image', { accept: 'image/jpeg,image/png,image/webp', label: 'צירוף תמונה (לא חובה, לתקלות)', hint: `JPG / PNG · עד ${Math.round(config.maxUploadBytes / 1048576)}MB`, compact: true })}
+            <div class="actions"><button class="primary big">${icon('check')}<span>שליחה לוועד</span></button></div></form></div>`));
     } catch (e) { next(e); }
   });
   app.post('/tickets', requireResident, upload.single('image'), requireCsrf, action(async (req) => {
@@ -138,14 +142,14 @@ export function residentRoutes(app: Express) {
     try {
       const s = req.session!;
       const t = await one(pool, 'SELECT * FROM tickets WHERE id=$1 AND apartment_id=$2', [intParam(req.params.id), s.apartmentId]);
-      if (!t) return res.status(404).send(page(req, 'לא נמצא', html`<h1>הפנייה לא נמצאה</h1>`));
+      if (!t) return res.status(404).send(page(req, 'לא נמצא', notFound('הפנייה לא נמצאה', 'אפשר לראות רק פניות של הדירה שלכם.', '/tickets')));
       const ev = await q(pool, 'SELECT * FROM ticket_events WHERE ticket_id=$1 ORDER BY id', [t.id]);
-      res.send(page(req, `פנייה ${t.id}`, html`<h1>${t.title}</h1><p>${t.kind === 'fault' ? 'תקלה' : 'רעיון'} · ${ticketStatus(t.status)} · נפתחה ${fmtDateTime(t.created_at)}</p>
-        <div class="card"><p style="white-space:pre-wrap;color:inherit">${t.description}</p>${t.image_file_id ? html`<img src="/files/${t.image_file_id}" alt="תמונה מצורפת" style="max-width:100%;max-height:420px;border-radius:10px">` : ''}</div>
-        <div class="card"><h2>עדכונים</h2>${table(['מתי', 'מצב', 'תגובת הוועד'], ev.map((e) => html`<tr><td>${fmtDateTime(e.created_at)}</td><td>${e.status ? ticketStatus(e.status) : ''}</td><td style="white-space:pre-wrap">${e.response || ''}</td></tr>`))}</div><a class="btn" href="/tickets">חזרה לפניות</a>`));
+      res.send(page(req, `פנייה ${t.id}`, html`${backLink('/tickets', 'כל הפניות')}
+        <div class="heading"><div><h1>${t.title}</h1><p>${t.kind === 'fault' ? 'תקלה' : 'רעיון'} · ${ticketStatus(t.status)} · נשלחה ${fmtDateTime(t.created_at)}</p></div></div>
+        <div class="grid2"><div class="card"><h2>${icon('message')} מה כתבתם</h2><p style="white-space:pre-wrap;color:inherit">${t.description}</p>${t.image_file_id ? html`<img src="/files/${t.image_file_id}" alt="התמונה שצירפתם" style="max-height:360px;border-radius:12px;border:1px solid var(--line)">` : ''}</div>
+          <div class="card"><h2>${icon('history')} עדכונים מהוועד</h2><ol class="timeline">${ev.map((e) => html`<li><span class="when">${fmtDateTime(e.created_at)}</span> ${e.status ? ticketStatus(e.status) : ''}${e.response ? html`<div class="msg">${e.response}</div>` : ''}</li>`)}</ol></div></div>`));
     } catch (e) { next(e); }
   });
-
   // ---- polls
   app.get('/polls', requireResident, async (req, res, next) => {
     try {
@@ -155,14 +159,14 @@ export function residentRoutes(app: Express) {
       for (const p of polls) {
         const results = await pollResults(p.id);
         const open = p.status === 'open' && new Date(p.deadline) > new Date();
-        const total = results.reduce((a, r) => a + r.votes, 0);
-        blocks.push(html`<div class="card"><h2>${p.question}</h2>${p.description ? html`<p>${p.description}</p>` : ''}<p>${open ? tag('פתוח להצבעה', 'green') : tag('ההצבעה נסגרה', 'gray')} · עד ${fmtDateTime(p.deadline)}</p>
-          ${open && !p.my_option ? html`<form method="post" action="/polls/${p.id}/vote" class="stack">${csrf(req)}<fieldset style="border:0;padding:0"><legend class="muted">כל דירה מצביעה פעם אחת</legend>
-            ${results.map((o) => html`<label class="check"><input type="radio" name="option" value="${o.id}" required> ${o.label}</label>`)}</fieldset><button class="primary">הצבעה</button></form>`
-          : html`${p.my_option ? html`<p>${tag('הדירה הצביעה', 'violet')} ${results.find((r) => r.id === p.my_option)?.label}</p>` : ''}
-            ${table(['אפשרות', ['קולות', 'num']], results.map((r) => html`<tr><td>${r.label}</td><td class="num">${r.votes} ${total ? `(${Math.round((r.votes / total) * 100)}%)` : ''}</td></tr>`))}`}</div>`);
+        const total = results.reduce((a, r) => a + r.votes, 0), top = Math.max(0, ...results.map((r) => r.votes));
+        blocks.push(html`<div class="card"><h2>${icon('vote')} ${p.question}</h2>${p.description ? html`<p>${p.description}</p>` : ''}<p>${open ? tag('פתוח להצבעה', 'green') : tag('ההצבעה נסגרה', 'gray')} · עד ${fmtDateTime(p.deadline)}</p>
+          ${open && !p.my_option ? html`<form method="post" action="/polls/${p.id}/vote" class="stack">${csrf(req)}<fieldset style="border:0;padding:0"><legend class="muted">כל דירה מצביעה פעם אחת – בחרו תשובה:</legend><div class="option-cards">
+            ${results.map((o) => html`<label class="check option"><input type="radio" name="option" value="${o.id}" required> ${o.label}</label>`)}</div></fieldset><div class="actions"><button class="primary big">${icon('check')}<span>שליחת ההצבעה</span></button></div></form>`
+          : html`${p.my_option ? html`<div class="info-banner" style="background:var(--green-soft);color:var(--green)">${icon('check')}<span>הדירה שלכם הצביעה: <b>${results.find((r) => r.id === p.my_option)?.label}</b></span></div>` : ''}
+            <div class="results">${results.map((r) => { const pct = total ? Math.round((r.votes / total) * 100) : 0; return html`<div class="result-row ${r.votes && r.votes === top ? 'lead' : ''}"><div class="rr-head">${r.label}<span>${r.votes} · ${pct}%</span></div><div class="bar"><i style="width:${pct}%"></i></div></div>`; })}</div>`}</div>`);
       }
-      res.send(page(req, 'סקרים והצבעות', html`<h1>סקרים והצבעות</h1>${blocks.length ? blocks : empty('אין כרגע סקרים')}`));
+      res.send(page(req, 'סקרים והצבעות', html`<div class="heading"><div><h1>סקרים והצבעות</h1><p>החלטות של הבניין. כל דירה מצביעה פעם אחת.</p></div></div>${blocks.length ? blocks : empty('אין כרגע הצבעות', 'vote')}`));
     } catch (e) { next(e); }
   });
   app.post('/polls/:id/vote', requireResident, action(async (req, res) => {
@@ -177,10 +181,12 @@ export function residentRoutes(app: Express) {
     try {
       const docs = await q(pool, 'SELECT d.*, f.original_name FROM documents d LEFT JOIN files f ON f.id=d.file_id WHERE d.archived_at IS NULL ORDER BY d.category, d.title');
       const contacts = await q(pool, 'SELECT * FROM contacts WHERE archived_at IS NULL ORDER BY emergency DESC, sort, name');
-      res.send(page(req, 'מסמכים וקשר', html`<h1>מסמכים וקשר</h1>
-        <div class="card"><h2>אנשי קשר וחירום</h2>${table(['שם', 'תפקיד', 'טלפון', 'הערות'], contacts.map((c) => html`<tr><td>${c.name} ${c.emergency ? tag('חירום', 'red') : ''}</td><td>${c.role}</td><td>${c.phone ? html`<a href="tel:${c.phone}" dir="ltr">${c.phone}</a>` : ''}</td><td>${c.notes || ''}</td></tr>`), 'עדיין לא הוזנו אנשי קשר')}</div>
-        <div class="card"><h2>מסמכי הבניין</h2>${table(['מסמך', 'קטגוריה', 'עודכן', ''], docs.map((d) => html`<tr><td>${d.title}${d.description ? html`<br><small class="muted">${d.description}</small>` : ''}</td><td>${d.category}</td><td>${fmtDate(new Date(d.updated_at).toISOString().slice(0, 10))}</td>
-          <td>${d.file_id ? html`<a href="/files/${d.file_id}" target="_blank" rel="noopener">צפייה</a> · <a href="/files/${d.file_id}?download=1">הורדה</a>` : ''}</td></tr>`), 'עדיין לא הועלו מסמכים')}</div>`));
+      res.send(page(req, 'מסמכים וקשר', html`<div class="heading"><div><h1>מסמכים וקשר</h1><p>טלפונים חשובים ומסמכי הבניין.</p></div></div>
+        <div class="card"><h2>${icon('phone')} אנשי קשר וחירום</h2>${contacts.length ? html`<div class="list">${contacts.map((c) => html`<div class="list-item"><span class="li-ico ${c.emergency ? 'red' : ''}">${icon(c.emergency ? 'alert' : 'user')}</span>
+          <span class="li-main"><b>${c.name}</b><small>${c.role}${c.notes ? ` · ${c.notes}` : ''}</small></span><span class="li-side">${c.phone ? html`<a class="btn small ${c.emergency ? 'primary' : ''} contact-call" href="tel:${c.phone}">${icon('phone')}<span dir="ltr">${c.phone}</span></a>` : ''}</span></div>`)}</div>` : empty('עדיין לא הוזנו אנשי קשר', 'phone')}</div>
+        <div class="card"><h2>${icon('folder')} מסמכי הבניין</h2>${docs.length ? html`<div class="list">${docs.map((d) => html`<div class="list-item wrap"><span class="li-ico">${icon('receipt')}</span>
+          <span class="li-main"><b>${d.title}</b><small>${d.category} · עודכן ${fmtDate(new Date(d.updated_at).toISOString().slice(0, 10))}${d.description ? ` · ${d.description}` : ''}</small></span>
+          <span class="li-side">${d.file_id ? html`<a class="btn small" href="/files/${d.file_id}" target="_blank" rel="noopener">צפייה</a><a class="btn small ghost" href="/files/${d.file_id}?download=1">${icon('download')}<span>הורדה</span></a>` : ''}</span></div>`)}</div>` : empty('עדיין לא הועלו מסמכים', 'folder')}</div>`));
     } catch (e) { next(e); }
   });
 }

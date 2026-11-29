@@ -12,7 +12,7 @@ import { monthSummary, monthlySeries } from '../services/reports.js';
 import { createApartment, updateApartment, archiveApartment, addResident, updateResident } from '../services/apartments.js';
 import { addAlias, removeAlias } from '../services/imports.js';
 import { createAssessment } from '../services/billing.js';
-import { page, html, raw, csrf, money, table, field, tag, options, empty, Raw, icon, kpi, actionsMenu, sectionNav } from './html.js';
+import { page, html, raw, csrf, money, table, field, tag, options, empty, Raw, icon, kpi, actionsMenu, sectionNav, monthSelect, notFound } from './html.js';
 import { action, setFlash, SESSION_COOKIE, cookieOpts } from './app.js';
 import { requireAdmin, actorOf, intParam } from './guards.js';
 import { planBlock } from './resident.js';
@@ -40,7 +40,7 @@ export function adminRoutes(app: Express) {
     res.send(page(req, 'כניסת מנהל', html`<div class="card"><h1>כניסת מנהל הוועד</h1>
       <form method="post" action="/admin/login" class="stack" autocomplete="off">${csrf(req)}
       ${field('דוא״ל', html`<input type="email" name="email" required autocomplete="username">`)}
-      ${field('סיסמה', html`<input type="password" name="password" required autocomplete="current-password">`)}
+      ${field('סיסמה', html`<span class="pw-wrap"><input type="password" name="password" id="admin-pw" required autocomplete="current-password"><button type="button" class="iconbtn pw-toggle" data-pw-toggle="admin-pw" aria-label="הצגת הסיסמה" aria-pressed="false">${icon('eye')}</button></span>`)}
       <button class="primary">כניסה</button></form><p><a href="/login">כניסת דיירים</a></p></div>`, { bare: true }));
   });
   app.post('/admin/login', async (req, res, next) => {
@@ -121,7 +121,7 @@ export function adminRoutes(app: Express) {
           ${showArchived ? '' : html`<div class="apt-actions"><a class="btn small" href="/admin/apartments/${a.id}">כרטיס הדירה</a><a class="btn small primary" href="/admin/apartments/${a.id}/pay">${icon('coins')}<span>תשלום</span></a></div>`}</div>`; })}</div>` : empty('אין דירות', 'building')}
         <details class="card" id="add-apt" ${apts.length ? '' : raw('open')}><summary>${icon('plus')} הוספת דירה</summary><form method="post" action="/admin/apartments" class="stack">${csrf(req)}<div class="fields">
           ${field('מספר דירה', html`<input name="number" required maxlength="6">`)}${field('קומה', html`<input name="floor" maxlength="6">`)}${field('שם משפחה לתצוגה', html`<input name="familyName" required maxlength="60">`)}
-          ${field('חודש תחילת חיוב', html`<input type="month" name="billingStart" required value="${today().slice(0, 7)}">`)}
+          ${field('חודש תחילת חיוב', monthSelect('billingStart', today(), { required: true }))}
           ${field('דמי ועד חודשיים (₪)', html`<input name="fee" inputmode="decimal" value="${toInput(b.default_fee)}">`)}${field('יום תשלום בחודש', html`<input type="number" min="1" max="28" name="dueDay" value="${b.default_due_day}">`)}
           ${field('שיטת גבייה', html`<select name="mode">${options([['manual', 'ידנית – פתוח עד רישום'], ['automatic', 'הסדר אוטומטי (הו"ק/אשראי)']], b.default_mode)}</select>`)}</div>
           ${field('הערות', html`<input name="notes" maxlength="200">`)}<div class="actions"><button class="primary">הוספת דירה</button></div></form></details>`));
@@ -137,7 +137,7 @@ export function adminRoutes(app: Express) {
     try {
       const id = intParam(req.params.id);
       const a = await one(pool, 'SELECT * FROM apartments WHERE id=$1', [id]);
-      if (!a) return res.status(404).send(page(req, 'לא נמצא', html`<h1>הדירה לא נמצאה</h1>`));
+      if (!a) return res.status(404).send(page(req, 'לא נמצא', notFound('הדירה לא נמצאה', 'ייתכן שהדירה הועברה לארכיון או שהקישור שגוי.', '/admin/apartments')));
       const st = await apartmentStatus(pool, id);
       const residents = await q(pool, 'SELECT * FROM residents WHERE apartment_id=$1 ORDER BY (occupancy_end IS NOT NULL), id', [id]);
       const terms = await q(pool, 'SELECT * FROM apartment_terms WHERE apartment_id=$1 ORDER BY effective_month DESC', [id]);
@@ -202,7 +202,7 @@ export function adminRoutes(app: Express) {
             <details><summary>הוספת דייר</summary>${residentForm(req, `/admin/apartments/${id}/residents`, null)}</details></div>
           <div class="card" id="terms"><h2>תנאי חיוב</h2>${table(['מחודש', ['דמי ועד', 'num'], 'יום תשלום', 'גבייה'], terms.map((t) => html`<tr><td>${monthLabel(t.effective_month)}</td><td class="num">${money(t.monthly_fee)}</td><td>${t.due_day}</td><td>${t.collection_mode === 'automatic' ? 'אוטומטית' : 'ידנית'}</td></tr>`))}
             <details><summary>שינוי תנאים מחודש מסוים</summary><form method="post" action="/admin/apartments/${id}/terms" class="stack">${csrf(req)}<div class="fields">
-              ${field('החל מחודש', html`<input type="month" name="month" required value="${addMonths(monthStart(today()), 1).slice(0, 7)}">`)}${field('דמי ועד (₪)', html`<input name="fee" required inputmode="decimal" value="${t0 ? toInput(t0.monthly_fee) : ''}">`)}
+              ${field('החל מחודש', monthSelect('month', addMonths(monthStart(today()), 1), { required: true }))}${field('דמי ועד (₪)', html`<input name="fee" required inputmode="decimal" value="${t0 ? toInput(t0.monthly_fee) : ''}">`)}
               ${field('יום תשלום', html`<input type="number" name="dueDay" min="1" max="28" required value="${t0?.due_day ?? 10}">`)}${field('גבייה', html`<select name="mode">${options([['manual', 'ידנית'], ['automatic', 'אוטומטית']], t0?.collection_mode)}</select>`)}</div>
               <p class="muted">השינוי חל על חיובים שייווצרו מהחודש שנבחר. חיובים קיימים אינם משתנים.</p><button class="primary">שמירת תנאים</button></form></details>
 </div></div>
@@ -289,7 +289,7 @@ export function adminRoutes(app: Express) {
     try {
       const id = intParam(req.params.id);
       const a = await one(pool, 'SELECT * FROM apartments WHERE id=$1 AND archived_at IS NULL', [id]);
-      if (!a) return res.status(404).send(page(req, 'לא נמצא', html`<h1>הדירה לא נמצאה</h1>`));
+      if (!a) return res.status(404).send(page(req, 'לא נמצא', notFound('הדירה לא נמצאה', 'ייתכן שהדירה הועברה לארכיון או שהקישור שגוי.', '/admin/apartments')));
       const amount = parseShekels(req.query.amount) ?? 0;
       const charges = await openCharges(pool, id);
       const st = await apartmentStatus(pool, id);
@@ -340,17 +340,20 @@ export function adminRoutes(app: Express) {
   // ------------------------------------------------------------ special assessments
   app.get('/admin/assessments', async (req, res, next) => {
     try {
-      const list = await q(pool, `SELECT s.*, count(c.id)::int AS apts, COALESCE(sum(c.amount - COALESCE((SELECT sum(x.amount) FROM allocations x WHERE x.charge_id=c.id AND x.reversed_at IS NULL),0)),0)::bigint AS open
+      const list = await q(pool, `SELECT s.*, count(c.id)::int AS apts, COALESCE(sum(c.amount),0)::bigint AS billed,
+          COALESCE(sum(c.amount - COALESCE((SELECT sum(x.amount) FROM allocations x WHERE x.charge_id=c.id AND x.reversed_at IS NULL),0)),0)::bigint AS open
           FROM special_assessments s LEFT JOIN charges c ON c.assessment_id=s.id AND c.voided_at IS NULL GROUP BY s.id ORDER BY s.id DESC`);
       const apts = await q(pool, 'SELECT id, number, family_name FROM apartments WHERE archived_at IS NULL ORDER BY length(number), number');
-      res.send(page(req, 'חיובים מיוחדים', html`<h1>חיובים מיוחדים</h1><p>תיקון מעלית, איטום גג, שיפוץ – חיוב לדיירים (שונה מהוצאה ששולמה לספק). חיוב מיוחד נשאר פתוח עד שישולם.</p>
-        ${table(['#', 'נושא', 'מטרה', 'מועד', ['לדירה', 'num'], 'דירות', ['פתוח', 'num']], list.map((s) => html`<tr><td>${s.id}</td><td>${s.title}</td><td>${s.purpose}</td><td>${fmtDate(s.due_date)}</td><td class="num">${money(s.amount)}</td><td>${s.apts}</td><td class="num">${money(s.open)}</td></tr>`), 'עדיין לא נוצרו חיובים מיוחדים')}
-        <div class="card" id="new"><h2>חיוב מיוחד חדש</h2><form method="post" action="/admin/assessments" class="stack">${csrf(req)}<div class="fields">
-          ${field('נושא (יופיע בקבלה)', html`<input name="title" required maxlength="80" placeholder="תיקון מעלית">`)}${field('מטרה ופירוט', html`<input name="purpose" required maxlength="200">`)}
-          ${field('סכום לכל דירה (₪)', html`<input name="amount" required inputmode="decimal">`)}${field('מועד תשלום', html`<input type="date" name="dueDate" required>`)}</div>
-          <fieldset><legend>דירות</legend><label class="check"><input type="checkbox" name="all" value="1" checked> כל הדירות הפעילות</label>
-          ${apts.map((a) => html`<label class="check"><input type="checkbox" name="apts" value="${a.id}"> ${a.number} · ${a.family_name}</label>`)}</fieldset>
-          <button class="primary" >יצירת חיוב</button></form></div>`));
+      res.send(page(req, 'חיובים מיוחדים', html`<div class="heading"><div><h1>חיובים מיוחדים</h1><p>תיקון מעלית, איטום גג, שיפוץ – חיוב שגובים מהדיירים. (תשלום לספק נרשם ב"הוצאות".) חיוב מיוחד נשאר פתוח עד שישולם.</p></div><div class="actions"><a class="btn primary" href="#new">${icon('plus')}<span>חיוב מיוחד חדש</span></a></div></div>
+        ${list.length ? html`<div class="list">${list.map((x) => { const paid = Number(x.billed) - Number(x.open); const pct = Number(x.billed) ? Math.round((paid / Number(x.billed)) * 100) : 0; return html`<div class="list-item wrap"><span class="li-ico ${Number(x.open) === 0 ? 'green' : 'amber'}">${icon('tag')}</span>
+          <span class="li-main"><b>${x.title} · ${money(x.amount)} לדירה</b><small>${x.purpose} · לתשלום עד ${fmtDate(x.due_date)} · ${x.apts} דירות</small></span>
+          <span class="li-side"><span class="batch-progress"><small>נגבו ${money(paid)} מתוך ${money(x.billed)}</small><span class="bar"><i style="width:${pct}%"></i></span></span>${Number(x.open) === 0 ? tag('נגבה במלואו', 'green') : tag(`פתוח ${(Number(x.open) / 100).toLocaleString('en-US')}₪`, 'amber')}</span></div>`; })}</div>` : empty('עדיין לא נוצרו חיובים מיוחדים', 'tag')}
+        <div class="card" id="new"><h2>${icon('plus')} חיוב מיוחד חדש</h2><form method="post" action="/admin/assessments" class="stack" data-confirm="ליצור את החיוב לכל הדירות שנבחרו?">${csrf(req)}<div class="fields">
+          ${field('נושא', html`<input name="title" required maxlength="80" placeholder="למשל: תיקון מעלית">`, 'יופיע בקבלות ובחשבון הדייר')}${field('מטרה ופירוט', html`<input name="purpose" required maxlength="200" placeholder="למשל: החלפת מנוע דלת המעלית">`)}
+          ${field('סכום לכל דירה', html`<div class="suffix-input"><input name="amount" required inputmode="decimal" placeholder="0.00"><span>₪</span></div>`)}${field('לתשלום עד', html`<input type="date" name="dueDate" required>`)}</div>
+          <label class="toggle-row"><span><b>כל הדירות הפעילות (${apts.length})</b><small>כבו כדי לבחור דירות מסוימות</small></span><span class="switch"><input type="checkbox" name="all" value="1" checked data-all-toggle="#apt-toggles" aria-label="כל הדירות"><span></span></span></label>
+          <div class="apt-toggles" id="apt-toggles">${apts.map((a) => html`<label class="check option"><input type="checkbox" name="apts" value="${a.id}"> ${a.number} · ${a.family_name}</label>`)}</div>
+          <div class="actions"><button class="primary">${icon('check')}<span>יצירת החיוב</span></button></div></form></div>`));
     } catch (e) { next(e); }
   });
   app.post('/admin/assessments', action(async (req, res) => {

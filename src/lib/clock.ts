@@ -70,3 +70,21 @@ export function fmtDateTime(t: Date | string | null | undefined): string {
   if (!t) return '';
   return new Intl.DateTimeFormat('he-IL', { timeZone: TZ, dateStyle: 'short', timeStyle: 'short' }).format(new Date(t));
 }
+
+const partsFmt = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+/** Instant → Israel wall-clock {date:'YYYY-MM-DD', time:'HH:MM'}. */
+export function toJerusalem(t: Date | string): { date: string; time: string } {
+  const p = Object.fromEntries(partsFmt.formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
+}
+/** Israel wall-clock date + time → instant (handles daylight saving time). */
+export function fromJerusalem(date: string, time: string): Date {
+  const [y, m, d] = date.split('-').map(Number); const [hh, mm] = time.split(':').map(Number);
+  let guess = Date.UTC(y, m - 1, d, hh, mm);
+  for (let i = 0; i < 2; i++) {
+    const j = toJerusalem(new Date(guess));
+    const [jy, jm, jd] = j.date.split('-').map(Number); const [jh, jmin] = j.time.split(':').map(Number);
+    guess += Date.UTC(y, m - 1, d, hh, mm) - Date.UTC(jy, jm - 1, jd, jh, jmin);
+  }
+  return new Date(guess);
+}

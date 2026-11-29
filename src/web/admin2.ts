@@ -1,7 +1,7 @@
 import type { Express, Request } from 'express';
 import { pool, q, one } from '../lib/db.js';
 import { devToolsEnabled } from '../lib/config.js';
-import { fmtDate, fmtDateTime, today, monthStart, monthEnd, isIsoDate } from '../lib/clock.js';
+import { fmtDate, fmtDateTime, today, monthStart, monthEnd, isIsoDate, toJerusalem, fromJerusalem } from '../lib/clock.js';
 import { parseShekels, fmtMoneyExact } from '../lib/money.js';
 import { UserError } from '../lib/errors.js';
 import { waPhone, isEmail } from '../lib/text.js';
@@ -14,7 +14,7 @@ import { createPoll, updatePoll, setPollStatus, pollResults, respondTicket, save
 import { buildWorkbook } from '../services/reports.js';
 import { setTerms } from '../services/ledger.js';
 import { loadFile } from '../services/files.js';
-import { page, html, raw, csrf, money, table, field, tag, options, empty, Raw, kpi, icon } from './html.js';
+import { page, html, raw, csrf, money, table, field, tag, options, empty, Raw, kpi, icon, fileInput, notFound, backLink, actionsMenu, monthSelect } from './html.js';
 import { action, setFlash, upload, requireCsrf } from './app.js';
 import { actorOf, intParam } from './guards.js';
 import { ticketStatus } from './resident.js';
@@ -40,6 +40,22 @@ function headline(r: any): { text: string; tone: 'green' | 'amber' | 'red' | 'vi
   if (p.action === 'new') return { text: p.credit > 0 ? `לרשום תשלום חדש – להחליט על ${(p.credit / 100).toLocaleString('en-US')}₪ שלא שויכו` : 'לרשום תשלום חדש – לבדוק את החלוקה', tone: 'amber' };
   return { text: 'דורש בדיקה', tone: 'amber' };
 }
+const HEB_M = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
+const monthHe = (ym: string) => `${HEB_M[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
+const pollDeadline = (b: any) => (isIsoDate(b.deadline_date) && /^\d{2}:\d{2}$/.test(String(b.deadline_time)) ? fromJerusalem(b.deadline_date, b.deadline_time).toISOString() : String(b.deadline || ''));
+const AUDIT_HE: Record<string, string> = {
+  'payment.create': 'רישום תשלום', 'payment.cancel': 'סימון "לא שולם"', 'allocation.create': 'שיוך תשלום לחיוב', 'allocation.reverse': 'ביטול שיוך',
+  'charge.create': 'יצירת חיוב', 'charge.void': 'ביטול חיוב', 'receipt.cancel': 'ביטול קבלה', 'plan.create': 'יצירת הסדר חוב', 'plan.cancel': 'ביטול הסדר חוב',
+  'terms.set': 'שינוי תנאי חיוב', 'apartment.create': 'הוספת דירה', 'apartment.update': 'עדכון פרטי דירה', 'apartment.archive': 'העברת דירה לארכיון',
+  'resident.create': 'הוספת דייר', 'resident.update': 'עדכון דייר', 'alias.add': 'אישור שם משלם', 'alias.remove': 'הסרת שם משלם',
+  'import.upload': 'העלאת דוח', 'import.row.link': 'קישור שורת דוח', 'import.row.new': 'רישום שורת דוח', 'import.row.reverse': 'החזרה מדוח', 'import.row.skip': 'דילוג על שורת דוח', 'import.row.defer': 'דחיית שורת דוח', 'import.view_original': 'צפייה בדוח המקורי',
+  'assessment.create': 'חיוב מיוחד', 'expense.create': 'הוספת הוצאה', 'expense.update': 'עדכון הוצאה', 'expense.archive': 'הסרת הוצאה',
+  'reminders.settings': 'הגדרות תזכורות', 'whatsapp.open': 'פתיחת וואטסאפ', 'ticket.create': 'פנייה חדשה', 'ticket.respond': 'תגובה לפנייה',
+  'poll.create': 'יצירת הצבעה', 'poll.update': 'עדכון הצבעה', 'poll.open': 'פתיחת הצבעה', 'poll.closed': 'סגירת הצבעה', 'poll.vote': 'הצבעה',
+  'document.create': 'הוספת מסמך', 'document.update': 'עדכון מסמך', 'document.replace': 'החלפת קובץ מסמך', 'document.archive': 'הסרת מסמך',
+  'contact.save': 'שמירת איש קשר', 'contact.remove': 'הסרת איש קשר', 'settings.update': 'עדכון הגדרות', 'export.xlsx': 'הורדת Excel',
+  'session.start': 'כניסה למערכת', 'login.link_requested': 'בקשת קישור כניסה',
+};
 const rowTag = (s: string) => tag(ROW_STATUS[s]?.[0] ?? s, ROW_STATUS[s]?.[1] ?? 'gray');
 const sevTag = (s: string) => (s === 'error' ? tag('שגיאה', 'red') : s === 'warning' ? tag('אזהרה', 'amber') : tag('מידע', 'gray'));
 
@@ -60,18 +76,20 @@ export function adminRoutes2(app: Express) {
   app.get('/admin/imports', async (req, res, next) => {
     try {
       const batches = await q(pool, 'SELECT b.*, a.name AS uploader FROM import_batches b LEFT JOIN admins a ON a.id=b.uploaded_by ORDER BY b.id DESC LIMIT 50');
-      const rows: Raw[] = [];
+      const items: Raw[] = [];
       for (const b of batches) {
         const c = await batchCounts(pool, b.id);
-        rows.push(html`<tr><td><a href="/admin/imports/${b.id}">#${b.id}</a></td><td>${fmtDateTime(b.created_at)}</td><td>${b.period_from ? `${fmtDate(b.period_from)}–${fmtDate(b.period_to)}` : '—'}</td>
-          <td>${b.status === 'error' ? tag('לא נקרא', 'red') : b.status === 'completed' ? tag('הושלם', 'green') : tag('בבדיקה', 'amber')}</td><td class="num">${b.summary?.grossPrinted != null ? money(b.summary.grossPrinted) : '—'}</td>
-          <td>${c.total} שורות · ${c.linked} קושרו · ${c.posted} נרשמו · ${c.skipped} דולגו · ${c.unresolved} פתוחות</td></tr>`);
+        const done = c.total - c.unresolved, pct = c.total ? Math.round((done / c.total) * 100) : 0;
+        items.push(html`<a class="list-item wrap" href="/admin/imports/${b.id}"><span class="li-ico ${b.status === 'error' ? 'red' : b.status === 'completed' ? 'green' : 'amber'}">${icon(b.status === 'error' ? 'alert' : b.status === 'completed' ? 'check' : 'import')}</span>
+          <span class="li-main"><b>ייבוא #${b.id} · ${b.period_from ? `${fmtDate(b.period_from)} – ${fmtDate(b.period_to)}` : 'ללא תקופה'}</b><small>הועלה ${fmtDateTime(b.created_at)}${b.uploader ? ` · ${b.uploader}` : ''}${b.summary?.grossPrinted != null ? ` · ברוטו ${(b.summary.grossPrinted / 100).toLocaleString('en-US')}₪` : ''}</small></span>
+          <span class="li-side">${b.status === 'error' ? tag('הקובץ לא נקרא', 'red') : html`<span class="batch-progress"><small>${done}/${c.total} שורות טופלו</small><span class="bar"><i style="width:${pct}%"></i></span></span>`}${b.status === 'completed' ? tag('הושלם', 'green') : ''}</span></a>`);
       }
-      res.send(page(req, 'התאמות וייבוא', html`<div class="heading"><div><h1>ייבוא דוח תשלומט</h1><p>העלאת דוח "פירוט פעולות" (PDF). השורות נבדקות כאן לפני שמשהו משתנה ביתרות.</p></div></div>
-        <div class="card" id="upload"><form method="post" action="/admin/imports" enctype="multipart/form-data" class="actions"><input type="hidden" name="_csrf" value="${req.session!.csrf}">
-          <label class="field">קובץ PDF מקורי<input type="file" name="report" accept="application/pdf" required></label><button class="primary">העלאה ובדיקה</button></form>
-          <p class="muted">הקובץ נשמר באופן פרטי ונגיש רק למנהל. העלאה כפולה של אותו קובץ נחסמת.</p></div>
-        ${table(['ייבוא', 'הועלה', 'תקופה', 'מצב', ['ברוטו בדוח', 'num'], 'שורות'], rows, 'עדיין לא יובאו דוחות')}`));
+      res.send(page(req, 'התאמות וייבוא', html`<div class="heading"><div><h1>ייבוא דוח תשלומט</h1><p>מעלים את דוח "פירוט פעולות" (PDF). שום יתרה לא משתנה עד שמאשרים כל שורה.</p></div></div>
+        <div class="card" id="upload"><h2>${icon('import')} העלאת דוח חדש</h2>
+          <form method="post" action="/admin/imports" enctype="multipart/form-data" class="stack"><input type="hidden" name="_csrf" value="${req.session!.csrf}">
+            ${fileInput('report', { accept: 'application/pdf', required: true, label: 'בחירת דוח PDF מתשלומט', hint: 'או גררו את הקובץ לכאן · PDF מקורי בלבד' })}
+            <div class="actions"><button class="primary">${icon('check')}<span>העלאה ובדיקה</span></button><small class="muted">${icon('shield')} הקובץ נשמר באופן פרטי, רק למנהל. אותו קובץ לא ייקלט פעמיים.</small></div></form></div>
+        <div class="card"><h2>${icon('history')} דוחות שהועלו</h2>${items.length ? html`<div class="list">${items}</div>` : empty('עדיין לא הועלו דוחות', 'import')}</div>`));
     } catch (e) { next(e); }
   });
   app.post('/admin/imports', upload.single('report'), requireCsrf, action(async (req) => {
@@ -193,17 +211,32 @@ export function adminRoutes2(app: Express) {
   // ------------------------------------------------------------ receipts
   app.get('/admin/receipts', async (req, res, next) => {
     try {
+      const qs = String(req.query.q || '').trim().slice(0, 60);
+      const month = /^\d{4}-\d{2}$/.test(String(req.query.month)) ? String(req.query.month) : '';
+      const st = ['valid', 'canceled'].includes(String(req.query.status)) ? String(req.query.status) : '';
+      const pg = Math.max(1, Number(req.query.page) || 1), per = 30;
+      const where: string[] = [], params: unknown[] = [];
+      if (qs) { params.push(`%${qs}%`); where.push(`(r.number::text ILIKE $${params.length} OR r.snapshot->>'payerName' ILIKE $${params.length} OR r.snapshot->'apartment'->>'number' = $${params.length + 1})`); params.push(qs); }
+      if (month) { params.push(`${month}-01`); where.push(`date_trunc('month', p.payment_date)::date = $${params.length}`); }
+      if (st === 'valid') where.push('r.canceled_at IS NULL'); if (st === 'canceled') where.push('r.canceled_at IS NOT NULL');
+      const W = where.length ? `WHERE ${where.join(' AND ')}` : '';
+      const total = (await one(pool, `SELECT count(*)::int n FROM receipts r JOIN payments p ON p.id=r.payment_id ${W}`, params))!.n;
       const list = await q(pool, `SELECT r.*, p.payment_date, p.apartment_id, (r.snapshot->>'total')::bigint AS total, r.snapshot->'apartment'->>'number' AS apt, r.snapshot->>'payerName' AS payer, rr.number AS replaces
-          FROM receipts r JOIN payments p ON p.id=r.payment_id LEFT JOIN receipts rr ON rr.id=r.replaces_receipt_id ORDER BY r.number DESC LIMIT 300`);
-      const b = await one(pool, 'SELECT receipts_live, issuer_name, issuer_id FROM building WHERE id=1');
-      res.send(page(req, 'קבלות', html`<h1>קבלות</h1>
-        ${!b.receipts_live ? html`<div class="flash err">נוסח הקבלה ומספור הקבלות עדיין לא אושרו מול רואה חשבון. הקבלות מסומנות בהתאם עד לאישור בהגדרות.</div>` : ''}
-        ${table(['מספר', 'דירה', 'משלם', 'תאריך תשלום', ['סכום', 'num'], 'מצב', ''], list.map((r) => html`<tr><td>${r.number}</td><td><a href="/admin/apartments/${r.apartment_id}">${r.apt}</a></td><td>${r.payer}</td><td>${fmtDate(r.payment_date)}</td><td class="num">${money(r.total)}</td>
-          <td>${r.canceled_at ? html`${tag('מבוטלת', 'red')} <small>${r.cancel_reason}</small>` : tag('תקפה', 'green')}${r.replaces ? html` <small>מחליפה ${r.replaces}</small>` : ''}${r.is_demo ? tag('הדגמה', 'amber') : ''}</td>
-          <td><a href="/receipts/${r.id}.pdf" target="_blank" rel="noopener">PDF</a></td></tr>`), 'עדיין לא הופקו קבלות')}`));
+          FROM receipts r JOIN payments p ON p.id=r.payment_id LEFT JOIN receipts rr ON rr.id=r.replaces_receipt_id ${W} ORDER BY r.number DESC LIMIT ${per} OFFSET ${(pg - 1) * per}`, params);
+      const b = await one(pool, 'SELECT receipts_live FROM building WHERE id=1');
+      const pages = Math.max(1, Math.ceil(total / per));
+      const link = (n: number) => `?${new URLSearchParams({ ...(qs ? { q: qs } : {}), ...(month ? { month } : {}), ...(st ? { status: st } : {}), page: String(n) })}`;
+      res.send(page(req, 'קבלות', html`<div class="heading"><div><h1>קבלות</h1><p>${total} קבלות${qs || month || st ? ' בסינון הנוכחי' : ''}. מספר קבלה נשמר גם בהדפסה חוזרת.</p></div></div>
+        ${!b.receipts_live ? html`<div class="info-banner">${icon('alert')}<span>נוסח הקבלה ומספורה ממתינים לאישור רואה חשבון, ולכן הקבלות מסומנות בהתאם. <a href="/admin/settings#issuer">לפרטי המנפיק</a></span></div>` : ''}
+        <div class="card"><form method="get" class="toolbar"><label class="search">${icon('search')}<input type="search" name="q" value="${qs}" placeholder="מספר קבלה, משלם או מספר דירה" aria-label="חיפוש קבלה"></label>
+          <select name="month" aria-label="חודש"><option value="">כל החודשים</option>${options(Array.from({ length: 18 }, (_, i) => { const d = new Date(Date.UTC(Number(today().slice(0, 4)), Number(today().slice(5, 7)) - 1 - i, 1)); const v = d.toISOString().slice(0, 7); return [v, monthHe(v)] as [string, string]; }), month)}</select>
+          <select name="status" aria-label="מצב"><option value="">כל הקבלות</option>${options([['valid', 'תקפות'], ['canceled', 'מבוטלות']], st)}</select><button>${icon('search')}<span>סינון</span></button>${qs || month || st ? html`<a class="btn ghost" href="/admin/receipts">ניקוי</a>` : ''}</form>
+        ${table(['מספר', 'דירה', 'משלם', 'תאריך תשלום', ['סכום', 'num'], 'מצב', ''], list.map((r) => html`<tr><td><b>${r.number}</b></td><td><a href="/admin/apartments/${r.apartment_id}">${r.apt}</a></td><td>${r.payer}</td><td>${fmtDate(r.payment_date)}</td><td class="num">${money(r.total)}</td>
+          <td>${r.canceled_at ? html`${tag('מבוטלת', 'red')} <small>${r.cancel_reason}</small>` : tag('תקפה', 'green')}${r.replaces ? html` <small>מחליפה ${r.replaces}</small>` : ''}${r.is_demo ? html` ${tag('הדגמה', 'amber')}` : ''}</td>
+          <td><a class="btn small" href="/receipts/${r.id}.pdf" target="_blank" rel="noopener">${icon('receipt')}<span>פתיחה</span></a></td></tr>`), qs || month || st ? 'אין קבלות שמתאימות לסינון' : 'עדיין לא הופקו קבלות')}
+        ${pages > 1 ? html`<nav class="pager" aria-label="עמודים">${pg > 1 ? html`<a class="btn small" href="${link(pg - 1)}">הקודם</a>` : ''}<span class="muted">עמוד ${pg} מתוך ${pages}</span>${pg < pages ? html`<a class="btn small" href="${link(pg + 1)}">הבא</a>` : ''}</nav>` : ''}</div>`));
     } catch (e) { next(e); }
   });
-
   // ------------------------------------------------------------ expenses
   app.get('/admin/expenses', async (req, res, next) => {
     try {
@@ -212,16 +245,22 @@ export function adminRoutes2(app: Express) {
       const list = await q(pool, 'SELECT * FROM expenses WHERE archived_at IS NULL AND expense_date BETWEEN $1 AND $2 ORDER BY expense_date DESC, id DESC', [from, to]);
       const edit = intParam(req.query.edit) > 0 ? await one(pool, 'SELECT * FROM expenses WHERE id=$1 AND archived_at IS NULL', [intParam(req.query.edit)]) : null;
       const total = list.reduce((s, e) => s + Number(e.amount), 0);
-      res.send(page(req, 'הוצאות', html`<div class="heading"><div><h1>הוצאות</h1><p>תשלומים של הוועד לספקים. תשלום לספק המעליות הוא הוצאה – שונה מחיוב מיוחד שנגבה מהדיירים.</p></div>
-        <form method="get" class="actions"><label class="field">מתאריך<input type="date" name="from" value="${from}"></label><label class="field">עד<input type="date" name="to" value="${to}"></label><button>סינון</button></form></div>
-        <div class="card" id="new"><h2>${edit ? 'עריכת הוצאה' : 'הוספת הוצאה'}</h2><form method="post" action="/admin/expenses${edit ? `/${edit.id}` : ''}" enctype="multipart/form-data" class="stack"><input type="hidden" name="_csrf" value="${req.session!.csrf}"><div class="fields">
-          ${field('תאריך', html`<input type="date" name="date" required value="${edit?.expense_date ?? today()}">`)}${field('ספק', html`<input name="supplier" required maxlength="80" value="${edit?.supplier ?? ''}">`)}
-          ${field('קטגוריה', html`<select name="category">${options(EXPENSE_CATEGORIES.map((c) => [c, c]), edit?.category)}</select>`)}${field('סכום (₪)', html`<input name="amount" required inputmode="decimal" value="${edit ? (edit.amount / 100).toFixed(2) : ''}">`)}</div>
-          ${field('תיאור', html`<input name="description" maxlength="200" value="${edit?.description ?? ''}">`)}${field(edit?.invoice_file_id ? 'החלפת חשבונית (לא חובה)' : 'חשבונית (PDF/תמונה)', html`<input type="file" name="invoice" accept="application/pdf,image/*">`)}
-          <div class="actions"><button class="primary">${edit ? 'שמירה' : 'הוספה'}</button>${edit ? html`<a class="btn" href="/admin/expenses">ביטול</a>` : ''}</div></form></div>
-        <div class="card"><h2>סה״כ בתקופה: ${money(total)}</h2>${table(['תאריך', 'ספק', 'קטגוריה', 'תיאור', ['סכום', 'num'], 'חשבונית', ''], list.map((e) => html`<tr><td>${fmtDate(e.expense_date)}</td><td>${e.supplier}</td><td>${e.category}</td><td>${e.description || ''}</td><td class="num">${money(e.amount)}</td>
-          <td>${e.invoice_file_id ? html`<a href="/files/${e.invoice_file_id}" target="_blank" rel="noopener">צפייה</a>` : tag('חסרה', 'amber')}</td>
-          <td class="actions"><a href="?edit=${e.id}">עריכה</a><form method="post" action="/admin/expenses/${e.id}/archive" class="inline" data-confirm="להסיר את ההוצאה מהרשימה? היא תישמר ביומן.">${csrf(req)}<input type="hidden" name="reason" value="הוסרה על ידי המנהל"><button class="link">הסרה</button></form></td></tr>`), 'אין הוצאות בתקופה')}</div>`));
+      const byCat = new Map<string, number>(); for (const e of list) byCat.set(e.category, (byCat.get(e.category) || 0) + Number(e.amount));
+      const y = today().slice(0, 4), m0 = monthStart(today()), pm = monthStart(new Date(Date.UTC(Number(y), Number(today().slice(5, 7)) - 2, 1)).toISOString().slice(0, 10));
+      const presets: [string, string, string][] = [['החודש', m0, monthEnd(m0)], ['החודש הקודם', pm, monthEnd(pm)], ['השנה', `${y}-01-01`, `${y}-12-31`], ['השנה שעברה', `${Number(y) - 1}-01-01`, `${Number(y) - 1}-12-31`]];
+      res.send(page(req, 'הוצאות', html`<div class="heading"><div><h1>הוצאות</h1><p>תשלומים של הוועד לספקים. תשלום לחברת המעליות הוא הוצאה – לא חיוב לדיירים.</p></div><div class="actions"><a class="btn primary" href="#new">${icon('plus')}<span>הוספת הוצאה</span></a></div></div>
+        <div class="card"><form method="get" class="toolbar" id="exp-range"><label class="field"><span class="label">מתאריך</span><input type="date" name="from" value="${from}"></label><label class="field"><span class="label">עד תאריך</span><input type="date" name="to" value="${to}"></label><button>הצגה</button></form>
+          <div class="chips">${presets.map(([l, f, t]) => html`<button type="button" class="chip" data-from="${f}" data-to="${t}" data-form="#exp-range" data-submit>${l}</button>`)}</div>
+          <div class="kpis">${kpi('סה״כ בתקופה', money(total), `${list.length} הוצאות`, { icon: 'wallet', tone: 'featured' })}${[...byCat.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([c, v]) => kpi(c, money(v), `${Math.round((v / Math.max(1, total)) * 100)}% מהתקופה`, { icon: 'tag' }))}</div>
+          ${table(['תאריך', 'ספק', 'קטגוריה', ['תיאור', 'opt'], ['סכום', 'num'], 'חשבונית', ''], list.map((e) => html`<tr><td>${fmtDate(e.expense_date)}</td><td><b>${e.supplier}</b></td><td>${e.category}</td><td>${e.description || ''}</td><td class="num">${money(e.amount)}</td>
+            <td>${e.invoice_file_id ? html`<a class="btn small ghost" href="/files/${e.invoice_file_id}" target="_blank" rel="noopener">${icon('receipt')}<span>צפייה</span></a>` : tag('חסרה חשבונית', 'amber')}</td>
+            <td>${actionsMenu(html`<a class="btn small" href="?edit=${e.id}&from=${from}&to=${to}#new">${icon('settings')}<span>עריכה</span></a><form method="post" action="/admin/expenses/${e.id}/archive" data-confirm="להסיר את ההוצאה מהרשימה? היא תישמר ביומן הפעולות.">${csrf(req)}<label class="field"><span class="label">סיבה</span><input name="reason" required value="נרשמה בטעות"></label><button class="danger">הסרת ההוצאה</button></form>`)}</td></tr>`), 'אין הוצאות בתקופה הזו')}</div>
+        <div class="card" id="new"><h2>${icon(edit ? 'settings' : 'plus')} ${edit ? 'עריכת הוצאה' : 'הוספת הוצאה'}</h2><form method="post" action="/admin/expenses${edit ? `/${edit.id}` : ''}" enctype="multipart/form-data" class="stack"><input type="hidden" name="_csrf" value="${req.session!.csrf}"><div class="fields">
+          ${field('תאריך', html`<input type="date" name="date" required value="${edit?.expense_date ?? today()}">`)}${field('ספק', html`<input name="supplier" required maxlength="80" value="${edit?.supplier ?? ''}" placeholder="למשל: חברת החשמל">`)}
+          ${field('קטגוריה', html`<select name="category">${options(EXPENSE_CATEGORIES.map((c) => [c, c]), edit?.category)}</select>`)}${field('סכום (₪)', html`<input name="amount" required inputmode="decimal" value="${edit ? (edit.amount / 100).toFixed(2) : ''}" placeholder="0.00">`)}</div>
+          ${field('תיאור (לא חובה)', html`<input name="description" maxlength="200" value="${edit?.description ?? ''}">`)}
+          ${fileInput('invoice', { accept: 'application/pdf,image/*', label: edit?.invoice_file_id ? 'החלפת החשבונית (לא חובה)' : 'צירוף חשבונית', hint: 'PDF או צילום · עד 10MB' })}
+          <div class="actions"><button class="primary">${icon('check')}<span>${edit ? 'שמירת השינויים' : 'הוספת ההוצאה'}</span></button>${edit ? html`<a class="btn" href="/admin/expenses">ביטול</a>` : ''}</div></form></div>`));
     } catch (e) { next(e); }
   });
   const expenseInput = (req: Request) => ({ date: reqDate(req.body.date), supplier: String(req.body.supplier || ''), category: String(req.body.category || ''), description: req.body.description, amount: shekels(req.body.amount),
@@ -242,34 +281,39 @@ export function adminRoutes2(app: Express) {
         if (amount <= 0) continue;
         const residents = await q(pool, `SELECT * FROM residents WHERE apartment_id=$1 AND occupancy_start <= $2 AND (occupancy_end IS NULL OR occupancy_end >= $2) ORDER BY id`, [a.id, today()]);
         if (!preview && residents[0]) preview = await renderReminder(pool, a.id, residents[0].full_name, amount, today());
-        eligible.push(html`<tr><td><a href="/admin/apartments/${a.id}">${a.number}</a> · ${a.family_name}</td><td class="num">${money(amount)}</td><td>${status.plan ? money(status.planFuture) : '—'}</td>
-          <td>${residents.map((r) => html`<div>${r.full_name}: ${isEmail(r.email) ? (r.receive_reminders ? tag('דוא״ל', 'green') : tag('ביקש לא לקבל', 'gray')) : tag('אין דוא״ל', 'amber')}
-            ${waPhone(r.phone) ? html`<form method="post" action="/admin/whatsapp" class="inline">${csrf(req)}<input type="hidden" name="residentId" value="${r.id}"><button class="link">וואטסאפ</button></form>` : tag(r.phone ? 'טלפון לא תקין' : 'אין טלפון', 'amber')}</div>`)}</td></tr>`);
+        eligible.push(html`<div class="list-item wrap"><span class="li-ico red">${icon('bell')}</span><span class="li-main"><b><a href="/admin/apartments/${a.id}">דירה ${a.number}</a> · משפחת ${a.family_name}</b><small>בפיגור ${(amount / 100).toLocaleString('en-US')}₪${status.plan ? ` · תשלומי הסדר עתידיים (לא נכללים): ${(status.planFuture / 100).toLocaleString('en-US')}₪` : ''}</small></span>
+          <span class="li-side">${residents.length ? residents.map((r) => html`<span class="recipient">${r.full_name} ${isEmail(r.email) ? (r.receive_reminders ? tag('דוא״ל', 'green') : tag('ביקש לא לקבל', 'gray')) : tag('אין דוא״ל', 'amber')}
+            ${waPhone(r.phone) ? html`<form method="post" action="/admin/whatsapp" class="inline">${csrf(req)}<input type="hidden" name="residentId" value="${r.id}"><button class="btn small ghost">${icon('phone')}<span>וואטסאפ</span></button></form>` : tag(r.phone ? 'טלפון לא תקין' : 'אין טלפון', 'amber')}</span>`) : tag('אין דיירים פעילים', 'amber')}</span></div>`);
       }
       const history = await q(pool, `SELECT o.*, r.full_name, rm.apartment_id, a.number FROM email_outbox o LEFT JOIN residents r ON r.id=o.resident_id LEFT JOIN reminders rm ON rm.id=o.reminder_id LEFT JOIN apartments a ON a.id=rm.apartment_id
           WHERE o.kind='reminder' ORDER BY o.id DESC LIMIT 60`);
       const failedLogin = (await one(pool, `SELECT count(*)::int n FROM email_outbox WHERE kind='login' AND status='failed'`))!.n;
       const OS: Record<string, [string, any]> = { queued: ['בתור', 'gray'], sending: ['בשליחה', 'amber'], sent: ['נשלח', 'green'], failed: ['נכשל', 'red'], suppressed: ['בוטל לפני שליחה', 'gray'] };
-      res.send(page(req, 'תזכורות', html`<h1>תזכורות תשלום</h1>
-        <div class="grid2"><div class="card"><h2>הגדרות</h2><form method="post" action="/admin/reminders/settings" class="stack">${csrf(req)}
-          <label class="check"><input type="checkbox" name="enabled" ${s.enabled ? raw('checked') : ''}> שליחה אוטומטית בדוא״ל פעילה</label><div class="fields">
-          ${field('ימי חסד אחרי מועד התשלום', html`<input type="number" name="graceDays" min="0" max="60" value="${s.graceDays}">`)}
-          ${field('תזכורת ראשונה אחרי (ימים נוספים)', html`<input type="number" name="firstAfterDays" min="0" max="60" value="${s.firstAfterDays}">`)}
-          ${field('חזרה כל (ימים)', html`<input type="number" name="repeatDays" min="0" max="90" value="${s.repeatDays}">`, '0 = תזכורת חד־פעמית')}
-          ${field('מקסימום תזכורות לחוב', html`<input type="number" name="maxReminders" min="1" max="12" value="${s.maxReminders}">`)}
-          ${field('שעת שליחה (שעון ישראל)', html`<input type="number" name="sendHour" min="6" max="21" value="${s.sendHour}">`)}</div>
-          ${field('נושא', html`<input name="subject" required maxlength="160" value="${s.subject}">`)}${field('תוכן', html`<textarea name="body" required rows="9">${s.body}</textarea>`, 'משתנים: {שם} {דירה} {משפחה} {סכום} {פירוט} {תאריך} {ועד} {מנהל}')}
-          <div class="actions"><button class="primary">שמירת הגדרות</button></div></form>
-          <form method="post" action="/admin/reminders/run" class="actions" style="margin-top:.6rem">${csrf(req)}<button>הרצת תזכורות ושליחה עכשיו</button><small class="muted">פועל לפי ההגדרות; לא נשלחת תזכורת כפולה באותו יום.</small></form></div>
-          <div class="card"><h2>תצוגה מקדימה</h2>${preview ? html`<p><b>${preview.subject}</b></p><pre class="mail">${preview.body}</pre>` : empty('אין כרגע דירות בפיגור לתצוגה')}</div></div>
-        <div class="card"><h2>דירות שזכאיות לתזכורת היום</h2><p class="muted">רק חוב שמועדו עבר (כולל ימי חסד). תשלומי הסדר עתידיים וסכומים ששולמו אינם נכללים. "וואטסאפ" פותח שיחה עם הנוסח המדויק – השליחה עצמה בידיכם ואינה מאומתת.</p>
-          ${table(['דירה', ['בפיגור', 'num'], 'הסדר עתידי (לא נכלל)', 'נמענים'], eligible, 'אין דירות בפיגור 🙂')}</div>
-        ${failedLogin ? html`<div class="flash err">${failedLogin} הודעות כניסה לא נשלחו – בדקו את הגדרות הדוא״ל.</div>` : ''}
-        <div class="card"><h2>היסטוריית שליחה</h2>${table(['נוצר', 'דירה', 'נמען', 'מצב', 'ניסיונות', ''], history.map((o) => html`<tr><td>${fmtDateTime(o.created_at)}</td><td>${o.number ?? ''}</td><td>${o.full_name ?? ''}<br><small dir="ltr">${o.to_email}</small></td>
+      const VARS: [string, string][] = [['{שם}', 'שם הדייר'], ['{דירה}', 'מספר דירה'], ['{משפחה}', 'משפחה'], ['{סכום}', 'סכום בפיגור'], ['{פירוט}', 'פירוט החוב'], ['{תאריך}', 'תאריך'], ['{ועד}', 'שם הוועד'], ['{מנהל}', 'איש קשר']];
+      const hours = Array.from({ length: 16 }, (_, i) => i + 6).map((h) => [String(h), `${String(h).padStart(2, '0')}:00`] as [string, string]);
+      res.send(page(req, 'תזכורות', html`<div class="heading"><div><h1>תזכורות תשלום</h1><p>תזכורות בדוא״ל נשלחות לבד לפי ההגדרות. וואטסאפ – בלחיצה, עם אותו נוסח.</p></div>
+          <form method="post" action="/admin/reminders/run" class="actions">${csrf(req)}<button>${icon('bell')}<span>להריץ עכשיו</span></button></form></div>
+        ${failedLogin ? html`<div class="info-banner">${icon('alert')}<span>${failedLogin} הודעות כניסה לא נשלחו – כדאי לבדוק את הגדרות הדוא״ל.</span></div>` : ''}
+        <div class="card"><h2>${icon('alert')} מי יקבל תזכורת היום</h2><p class="muted">רק חוב שמועדו עבר (כולל ימי חסד). תשלומי הסדר עתידיים וסכומים ששולמו לא נכללים. בוואטסאפ השליחה עצמה בידיכם ואינה מאומתת.</p>
+          ${eligible.length ? html`<div class="list">${eligible}</div>` : empty('אין דירות בפיגור – אין למי לשלוח 🙂', 'check')}</div>
+        <div class="grid2"><div class="card"><h2>${icon('settings')} הגדרות</h2><form method="post" action="/admin/reminders/settings" class="stack">${csrf(req)}
+          <label class="toggle-row"><span><b>שליחה אוטומטית בדוא״ל</b><small>${s.enabled ? 'פעילה' : 'כבויה – לא יישלחו תזכורות'}</small></span><span class="switch"><input type="checkbox" name="enabled" ${s.enabled ? raw('checked') : ''} aria-label="שליחה אוטומטית"><span></span></span></label>
+          <div class="fields">
+          ${field('ימי חסד אחרי מועד התשלום', html`<div class="suffix-input"><input type="number" name="graceDays" min="0" max="60" value="${s.graceDays}"><span>ימים</span></div>`)}
+          ${field('תזכורת ראשונה אחרי עוד', html`<div class="suffix-input"><input type="number" name="firstAfterDays" min="0" max="60" value="${s.firstAfterDays}"><span>ימים</span></div>`)}
+          ${field('לחזור על התזכורת כל', html`<div class="suffix-input"><input type="number" name="repeatDays" min="0" max="90" value="${s.repeatDays}"><span>ימים</span></div>`, '0 = תזכורת אחת בלבד')}
+          ${field('לכל היותר', html`<div class="suffix-input"><input type="number" name="maxReminders" min="1" max="12" value="${s.maxReminders}"><span>תזכורות לחוב</span></div>`)}
+          ${field('שעת שליחה', html`<select name="sendHour">${options(hours, String(s.sendHour))}</select>`, 'לפי שעון ישראל')}</div>
+          ${field('נושא ההודעה', html`<input name="subject" id="tpl-subject" required maxlength="160" value="${s.subject}">`)}
+          <label class="field"><span class="label">תוכן ההודעה</span><textarea name="body" id="tpl-body" required rows="10">${s.body}</textarea><small>לחיצה על שדה מוסיפה אותו במקום הסמן:</small>
+            <span class="var-chips">${VARS.map(([v, l]) => html`<button type="button" class="chip" data-insert="${v}" data-target="tpl-body">${l}</button>`)}</span></label>
+          <div class="actions"><button class="primary">${icon('check')}<span>שמירת הגדרות</span></button></div></form></div>
+          <div class="card"><h2>${icon('message')} תצוגה מקדימה</h2>${preview ? html`<p><b>${preview.subject}</b></p><pre class="mail">${preview.body}</pre><p class="muted">כך ייראה הנוסח לדייר הראשון ברשימה. התצוגה מתעדכנת אחרי שמירה.</p>` : empty('אין כרגע דירות בפיגור להצגת דוגמה', 'message')}</div></div>
+        <div class="card"><h2>${icon('history')} היסטוריית שליחה</h2>${table(['נוצר', 'דירה', 'נמען', 'מצב', ['ניסיונות', 'opt'], ''], history.map((o) => html`<tr><td>${fmtDateTime(o.created_at)}</td><td>${o.number ?? ''}</td><td>${o.full_name ?? ''}<br><small class="ltr nowrap">${o.to_email}</small></td>
           <td>${tag(OS[o.status][0], OS[o.status][1])}${o.last_error ? html`<br><small>${o.last_error}</small>` : ''}</td><td>${o.attempts}</td>
-          <td class="actions"><details><summary>נוסח</summary><pre class="mail">${o.subject}\n\n${o.body_text}</pre></details>
-            ${o.status === 'failed' ? html`<form method="post" action="/admin/outbox/${o.id}/retry" class="inline">${csrf(req)}<button class="link">ניסיון חוזר</button></form>` : ''}
-            ${o.resident_id ? html`<form method="post" action="/admin/whatsapp" class="inline">${csrf(req)}<input type="hidden" name="residentId" value="${o.resident_id}"><input type="hidden" name="reminderId" value="${o.reminder_id}"><button class="link">וואטסאפ עם אותו נוסח</button></form>` : ''}</td></tr>`), 'עדיין לא נשלחו תזכורות')}</div>`));
+          <td><div class="actions"><details><summary class="btn small ghost">נוסח</summary><pre class="mail">${o.subject}\n\n${o.body_text}</pre></details>
+            ${o.status === 'failed' ? html`<form method="post" action="/admin/outbox/${o.id}/retry" class="inline">${csrf(req)}<button class="btn small">ניסיון חוזר</button></form>` : ''}
+            ${o.resident_id ? html`<form method="post" action="/admin/whatsapp" class="inline">${csrf(req)}<input type="hidden" name="residentId" value="${o.resident_id}"><input type="hidden" name="reminderId" value="${o.reminder_id}"><button class="btn small ghost">${icon('phone')}<span>וואטסאפ עם אותו נוסח</span></button></form>` : ''}</div></td></tr>`), 'עדיין לא נשלחו תזכורות')}</div>`));
     } catch (e) { next(e); }
   });
   app.post('/admin/reminders/settings', action(async (req, res) => {
@@ -291,20 +335,30 @@ export function adminRoutes2(app: Express) {
   // ------------------------------------------------------------ tickets
   app.get('/admin/tickets', async (req, res, next) => {
     try {
-      const list = await q(pool, `SELECT t.*, a.number, r.full_name FROM tickets t JOIN apartments a ON a.id=t.apartment_id JOIN residents r ON r.id=t.resident_id ORDER BY (t.status IN ('done','closed')), t.id DESC`);
-      res.send(page(req, 'פניות ורעיונות', html`<h1>פניות ורעיונות</h1>${table(['#', 'סוג', 'נושא', 'דירה', 'פונה', 'נפתח', 'מצב'], list.map((t) => html`<tr><td><a href="/admin/tickets/${t.id}">${t.id}</a></td><td>${t.kind === 'fault' ? 'תקלה' : 'רעיון'}</td><td><a href="/admin/tickets/${t.id}">${t.title}</a></td><td>${t.number}</td><td>${t.full_name}</td><td>${fmtDateTime(t.created_at)}</td><td>${ticketStatus(t.status)}</td></tr>`), 'אין פניות')}`));
+      const f = ['open', 'done', 'all'].includes(String(req.query.f)) ? String(req.query.f) : 'open';
+      const all = await q(pool, `SELECT t.*, a.number, r.full_name, (SELECT count(*)::int FROM ticket_events e WHERE e.ticket_id=t.id AND e.response IS NOT NULL) AS replies FROM tickets t JOIN apartments a ON a.id=t.apartment_id JOIN residents r ON r.id=t.resident_id ORDER BY (t.status IN ('done','closed')), t.id DESC`);
+      const isOpen = (t: any) => ['new', 'in_progress'].includes(t.status);
+      const list = all.filter((t) => f === 'all' || (f === 'open' ? isOpen(t) : !isOpen(t)));
+      const F: [string, string, number][] = [['open', 'פתוחות', all.filter(isOpen).length], ['done', 'טופלו / נסגרו', all.filter((t) => !isOpen(t)).length], ['all', 'הכל', all.length]];
+      res.send(page(req, 'פניות ורעיונות', html`<div class="heading"><div><h1>פניות ורעיונות</h1><p>תקלות שדיווחו הדיירים ורעיונות לבניין. התגובה שלכם מוצגת לדייר.</p></div></div>
+        <nav class="filters" aria-label="סינון">${F.map(([k, l, n]) => html`<a href="?f=${k}" class="${k === f ? 'active' : ''}">${l} (${n})</a>`)}</nav>
+        ${list.length ? html`<div class="list">${list.map((t) => html`<a class="list-item" href="/admin/tickets/${t.id}"><span class="li-ico ${t.kind === 'fault' ? (t.status === 'new' ? 'red' : 'amber') : 'green'}">${icon(t.kind === 'fault' ? 'alert' : 'message')}</span>
+          <span class="li-main"><b>${t.title}</b><small>${t.kind === 'fault' ? 'תקלה' : 'רעיון'} · דירה ${t.number} · ${t.full_name} · ${fmtDateTime(t.created_at)}${t.image_file_id ? ' · עם תמונה' : ''}</small></span>
+          <span class="li-side">${ticketStatus(t.status)}${icon('arrow', 'ico go')}</span></a>`)}</div>` : empty(f === 'open' ? 'אין פניות פתוחות – הכל מטופל' : 'אין פניות להצגה', 'check')}`));
     } catch (e) { next(e); }
   });
   app.get('/admin/tickets/:id', async (req, res, next) => {
     try {
-      const t = await one(pool, `SELECT t.*, a.number, r.full_name FROM tickets t JOIN apartments a ON a.id=t.apartment_id JOIN residents r ON r.id=t.resident_id WHERE t.id=$1`, [intParam(req.params.id)]);
-      if (!t) return res.status(404).send(page(req, 'לא נמצא', html`<h1>הפנייה לא נמצאה</h1>`));
+      const t = await one(pool, `SELECT t.*, a.number, a.id AS apt_id, r.full_name, r.phone FROM tickets t JOIN apartments a ON a.id=t.apartment_id JOIN residents r ON r.id=t.resident_id WHERE t.id=$1`, [intParam(req.params.id)]);
+      if (!t) return res.status(404).send(page(req, 'לא נמצא', notFound('הפנייה לא נמצאה', 'ייתכן שהקישור שגוי.', '/admin/tickets')));
       const ev = await q(pool, 'SELECT * FROM ticket_events WHERE ticket_id=$1 ORDER BY id', [t.id]);
-      res.send(page(req, `פנייה ${t.id}`, html`<h1>${t.title}</h1><p>${t.kind === 'fault' ? 'תקלה' : 'רעיון'} · דירה ${t.number} · ${t.full_name} · ${ticketStatus(t.status)}</p>
-        <div class="card"><p style="white-space:pre-wrap;color:inherit">${t.description}</p>${t.image_file_id ? html`<img src="/files/${t.image_file_id}" alt="תמונה מצורפת" style="max-width:100%;max-height:420px">` : ''}</div>
-        <div class="card"><h2>עדכונים</h2>${table(['מתי', 'מצב', 'תגובה (גלויה לדייר)'], ev.map((e) => html`<tr><td>${fmtDateTime(e.created_at)}</td><td>${e.status ? ticketStatus(e.status) : ''}</td><td style="white-space:pre-wrap">${e.response || ''}</td></tr>`))}
-          <form method="post" action="/admin/tickets/${t.id}" class="stack">${csrf(req)}${field('מצב', html`<select name="status">${options([['new', 'חדש'], ['in_progress', 'בטיפול'], ['done', 'טופל'], ['closed', 'נסגר']], t.status)}</select>`)}
-          ${field('תגובה לדייר', html`<textarea name="response" maxlength="3000"></textarea>`)}<button class="primary">שמירת עדכון</button></form></div><a class="btn" href="/admin/tickets">חזרה</a>`));
+      res.send(page(req, `פנייה ${t.id}`, html`${backLink('/admin/tickets', 'כל הפניות')}
+        <div class="heading"><div><h1>${t.title}</h1><p>${t.kind === 'fault' ? 'תקלה' : 'רעיון'} · <a href="/admin/apartments/${t.apt_id}">דירה ${t.number}</a> · ${t.full_name} · ${ticketStatus(t.status)}</p></div></div>
+        <div class="grid2"><div class="card"><h2>${icon('message')} הפנייה</h2><p style="white-space:pre-wrap;color:inherit">${t.description}</p>${t.image_file_id ? html`<a href="/files/${t.image_file_id}" target="_blank" rel="noopener"><img src="/files/${t.image_file_id}" alt="תמונה שצירף הדייר" style="max-height:360px;border-radius:12px;border:1px solid var(--line)"></a>` : ''}</div>
+          <div class="card"><h2>${icon('history')} מה קרה עד עכשיו</h2><ol class="timeline">${ev.map((e) => html`<li><span class="when">${fmtDateTime(e.created_at)}</span> ${e.status ? ticketStatus(e.status) : ''}${e.response ? html`<div class="msg">${e.response}</div>` : ''}</li>`)}</ol></div></div>
+        <div class="card"><h2>${icon('check')} עדכון לדייר</h2><form method="post" action="/admin/tickets/${t.id}" class="stack">${csrf(req)}
+          <div class="seg" role="radiogroup" aria-label="מצב">${([['new', 'חדש'], ['in_progress', 'בטיפול'], ['done', 'טופל'], ['closed', 'נסגר']] as [string, string][]).map(([v, l]) => html`<label><input type="radio" name="status" value="${v}" ${t.status === v ? raw('checked') : ''}>${l}</label>`)}</div>
+          ${field('תגובה לדייר (לא חובה)', html`<textarea name="response" maxlength="3000" placeholder="למשל: החשמלאי יגיע מחר בבוקר"></textarea>`, 'הדייר רואה את התגובה בפנייה שלו')}<div class="actions"><button class="primary">${icon('check')}<span>שמירת עדכון</span></button></div></form></div>`));
     } catch (e) { next(e); }
   });
   app.post('/admin/tickets/:id', action(async (req, res) => { await respondTicket(actorOf(req), intParam(req.params.id), String(req.body.status), String(req.body.response || '')); setFlash(res, { ok: 'העדכון נשמר' }); }));
@@ -314,33 +368,37 @@ export function adminRoutes2(app: Express) {
     try {
       const list = await q(pool, `SELECT p.*, (SELECT count(*)::int FROM votes v WHERE v.poll_id=p.id) AS votes FROM polls p ORDER BY p.id DESC`);
       const aptCount = (await one(pool, 'SELECT count(*)::int n FROM apartments WHERE archived_at IS NULL'))!.n;
-      res.send(page(req, 'סקרים והצבעות', html`<h1>סקרים והצבעות</h1>${table(['#', 'שאלה', 'עד', 'מצב', 'הצביעו'], list.map((p) => html`<tr><td>${p.id}</td><td><a href="/admin/polls/${p.id}">${p.question}</a></td><td>${fmtDateTime(p.deadline)}</td>
-          <td>${p.status === 'open' ? tag('פתוח', 'green') : p.status === 'closed' ? tag('סגור', 'gray') : tag('טיוטה', 'amber')}</td><td>${p.votes}/${aptCount} דירות</td></tr>`), 'עדיין לא נוצרו סקרים')}
-        <div class="card" id="new"><h2>יצירת הצבעה</h2>${pollForm(req, '/admin/polls', null, [])}</div>`));
+      res.send(page(req, 'סקרים והצבעות', html`<div class="heading"><div><h1>סקרים והצבעות</h1><p>כל דירה מצביעה פעם אחת. אחרי שהתחילו להצביע – נוסח השאלה והאפשרויות נעול.</p></div><div class="actions"><a class="btn primary" href="#new">${icon('plus')}<span>הצבעה חדשה</span></a></div></div>
+        ${list.length ? html`<div class="list">${list.map((p) => { const pct = aptCount ? Math.round((p.votes / aptCount) * 100) : 0; return html`<a class="list-item wrap" href="/admin/polls/${p.id}"><span class="li-ico ${p.status === 'open' ? 'green' : p.status === 'draft' ? 'amber' : ''}">${icon('vote')}</span>
+          <span class="li-main"><b>${p.question}</b><small>עד ${fmtDateTime(p.deadline)}</small></span><span class="li-side"><span class="batch-progress"><small>${p.votes}/${aptCount} דירות הצביעו</small><span class="bar"><i style="width:${pct}%"></i></span></span>${p.status === 'open' ? tag('פתוח', 'green') : p.status === 'closed' ? tag('סגור', 'gray') : tag('טיוטה', 'amber')}</span></a>`; })}</div>` : empty('עדיין לא נוצרו הצבעות', 'vote')}
+        <div class="card" id="new"><h2>${icon('plus')} הצבעה חדשה</h2>${pollForm(req, '/admin/polls', null, [])}</div>`));
     } catch (e) { next(e); }
   });
   app.post('/admin/polls', action(async (req) => {
-    const id = await createPoll(actorOf(req), { question: String(req.body.question || ''), description: req.body.description, deadline: String(req.body.deadline || ''), options: ([] as string[]).concat(req.body.opt || []) });
+    const id = await createPoll(actorOf(req), { question: String(req.body.question || ''), description: req.body.description, deadline: pollDeadline(req.body), options: ([] as string[]).concat(req.body.opt || []) });
     return `/admin/polls/${id}`;
   }));
   app.get('/admin/polls/:id', async (req, res, next) => {
     try {
       const p = await one(pool, 'SELECT * FROM polls WHERE id=$1', [intParam(req.params.id)]);
-      if (!p) return res.status(404).send(page(req, 'לא נמצא', html`<h1>ההצבעה לא נמצאה</h1>`));
+      if (!p) return res.status(404).send(page(req, 'לא נמצא', notFound('ההצבעה לא נמצאה', 'ייתכן שהקישור שגוי.', '/admin/polls')));
       const results = await pollResults(p.id);
       const voters = await q(pool, `SELECT a.number, r.full_name, o.label, v.created_at FROM votes v JOIN apartments a ON a.id=v.apartment_id JOIN residents r ON r.id=v.resident_id JOIN poll_options o ON o.id=v.option_id WHERE v.poll_id=$1 ORDER BY v.id`, [p.id]);
-      res.send(page(req, 'הצבעה', html`<h1>${p.question}</h1><p>${p.status === 'open' ? tag('פתוח', 'green') : p.status === 'closed' ? tag('סגור', 'gray') : tag('טיוטה', 'amber')} · עד ${fmtDateTime(p.deadline)}</p>
-        <div class="actions">${p.status !== 'open' ? html`<form method="post" action="/admin/polls/${p.id}/status">${csrf(req)}<input type="hidden" name="status" value="open"><button class="primary">פתיחה להצבעה</button></form>` : ''}
-          ${p.status === 'open' ? html`<form method="post" action="/admin/polls/${p.id}/status" data-confirm="לסגור את ההצבעה?">${csrf(req)}<input type="hidden" name="status" value="closed"><button>סגירת ההצבעה</button></form>` : ''}</div>
-        <div class="grid2"><div class="card"><h2>תוצאות</h2>${table(['אפשרות', ['קולות', 'num']], results.map((r) => html`<tr><td>${r.label}</td><td class="num">${r.votes}</td></tr>`))}
-          <details><summary>מי הצביע (${voters.length})</summary>${table(['דירה', 'בשם', 'בחירה', 'מתי'], voters.map((v) => html`<tr><td>${v.number}</td><td>${v.full_name}</td><td>${v.label}</td><td>${fmtDateTime(v.created_at)}</td></tr>`))}</details></div>
-          <div class="card"><h2>עריכה</h2>${voters.length ? html`<p class="muted">כבר נספרו קולות: נוסח השאלה והאפשרויות נעול כדי לשמור על משמעות ההצבעה. אפשר לשנות מועד סיום ותיאור.</p>` : ''}${pollForm(req, `/admin/polls/${p.id}`, p, results)}</div></div>`));
+      const aptCount = (await one(pool, 'SELECT count(*)::int n FROM apartments WHERE archived_at IS NULL'))!.n;
+      const total = results.reduce((a, r) => a + r.votes, 0), top = Math.max(0, ...results.map((r) => r.votes));
+      res.send(page(req, 'הצבעה', html`${backLink('/admin/polls', 'כל ההצבעות')}
+        <div class="heading"><div><h1>${p.question}</h1><p>${p.status === 'open' ? tag('פתוח להצבעה', 'green') : p.status === 'closed' ? tag('סגור', 'gray') : tag('טיוטה – עוד לא פורסם לדיירים', 'amber')} · עד ${fmtDateTime(p.deadline)}</p></div>
+          <div class="actions">${p.status !== 'open' ? html`<form method="post" action="/admin/polls/${p.id}/status">${csrf(req)}<input type="hidden" name="status" value="open"><button class="primary">${icon('vote')}<span>${p.status === 'draft' ? 'פרסום לדיירים' : 'פתיחה מחדש'}</span></button></form>` : ''}
+          ${p.status === 'open' ? html`<form method="post" action="/admin/polls/${p.id}/status" data-confirm="לסגור את ההצבעה? הדיירים לא יוכלו להצביע יותר.">${csrf(req)}<input type="hidden" name="status" value="closed"><button>סגירת ההצבעה</button></form>` : ''}</div></div>
+        <div class="grid2"><div class="card"><h2>${icon('chart')} תוצאות · ${total}/${aptCount} דירות הצביעו</h2><div class="results">${results.map((r) => { const pct = total ? Math.round((r.votes / total) * 100) : 0; return html`<div class="result-row ${r.votes && r.votes === top ? 'lead' : ''}"><div class="rr-head">${r.label}<span>${r.votes} קולות · ${pct}%</span></div><div class="bar"><i style="width:${pct}%"></i></div></div>`; })}</div>
+          <details><summary>מי הצביע (${voters.length})</summary>${voters.length ? table(['דירה', 'בשם', 'בחירה', 'מתי'], voters.map((v) => html`<tr><td>${v.number}</td><td>${v.full_name}</td><td>${v.label}</td><td>${fmtDateTime(v.created_at)}</td></tr>`)) : empty('עדיין אף דירה לא הצביעה', 'vote')}</details></div>
+          <div class="card"><h2>${icon('settings')} עריכה</h2>${voters.length ? html`<div class="info-banner">${icon('shield')}<span>כבר נספרו קולות, ולכן השאלה והאפשרויות נעולות. אפשר לשנות מועד סיום והסבר.</span></div>` : ''}${pollForm(req, `/admin/polls/${p.id}`, p, results)}</div></div>`));
     } catch (e) { next(e); }
   });
   app.post('/admin/polls/:id', action(async (req) => {
     const ids = ([] as string[]).concat(req.body.optId || []);
     const labels = ([] as string[]).concat(req.body.opt || []);
-    await updatePoll(actorOf(req), intParam(req.params.id), { question: String(req.body.question || ''), description: req.body.description, deadline: String(req.body.deadline || ''),
+    await updatePoll(actorOf(req), intParam(req.params.id), { question: String(req.body.question || ''), description: req.body.description, deadline: pollDeadline(req.body),
       options: labels.map((l, i) => ({ id: Number(ids[i]) || undefined, label: l })) });
   }));
   app.post('/admin/polls/:id/status', action(async (req) => { await setPollStatus(actorOf(req), intParam(req.params.id), req.body.status === 'open' ? 'open' : 'closed'); }));
@@ -348,17 +406,24 @@ export function adminRoutes2(app: Express) {
   // ------------------------------------------------------------ documents & contacts
   app.get('/admin/documents', async (req, res, next) => {
     try {
-      const docs = await q(pool, 'SELECT d.*, f.original_name FROM documents d LEFT JOIN files f ON f.id=d.file_id WHERE d.archived_at IS NULL ORDER BY d.category, d.title');
+      const docs = await q(pool, 'SELECT d.*, f.original_name, f.size_bytes FROM documents d LEFT JOIN files f ON f.id=d.file_id WHERE d.archived_at IS NULL ORDER BY d.category, d.title');
       const contacts = await q(pool, 'SELECT * FROM contacts WHERE archived_at IS NULL ORDER BY emergency DESC, sort, name');
       const csrfField = html`<input type="hidden" name="_csrf" value="${req.session!.csrf}">`;
-      res.send(page(req, 'מסמכים וקשר', html`<h1>מסמכים וקשר</h1>
-        <div class="card"><h2>מסמכים</h2>${table(['מסמך', 'קטגוריה', 'קובץ', 'עדכון / החלפה', ''], docs.map((d) => html`<tr><td>${d.title}</td><td>${d.category}</td><td>${d.file_id ? html`<a href="/files/${d.file_id}" target="_blank" rel="noopener">${d.original_name}</a>` : ''}</td>
-          <td><form method="post" action="/admin/documents/${d.id}" enctype="multipart/form-data" class="actions">${csrfField}<input name="title" value="${d.title}" required><input name="category" value="${d.category}"><input type="file" name="file" accept="application/pdf,image/*" aria-label="קובץ חלופי"><button>שמירה</button></form></td>
-          <td><form method="post" action="/admin/documents/${d.id}/archive" data-confirm="להסיר את המסמך מהספרייה?">${csrf(req)}<button class="link">הסרה</button></form></td></tr>`), 'עדיין לא הועלו מסמכים. מומלץ להתחיל בתקנון הבניין.')}
-          <h3>הוספת מסמך</h3><form method="post" action="/admin/documents" enctype="multipart/form-data" class="stack">${csrfField}<div class="fields">${field('שם המסמך', html`<input name="title" required maxlength="100">`)}${field('קטגוריה', html`<input name="category" value="תקנון וטפסים" maxlength="40">`)}${field('קובץ (PDF/תמונה)', html`<input type="file" name="file" required accept="application/pdf,image/*">`)}</div>${field('תיאור', html`<input name="description" maxlength="200">`)}<button class="primary">העלאה</button></form></div>
-        <div class="card"><h2>אנשי קשר</h2>${table(['שם', 'תפקיד', 'טלפון', 'חירום', ''], contacts.map((c) => html`<tr><td colspan="4"><form method="post" action="/admin/contacts/${c.id}" class="actions">${csrf(req)}<input name="name" value="${c.name}" required aria-label="שם"><input name="role" value="${c.role}" required aria-label="תפקיד"><input name="phone" value="${c.phone || ''}" dir="ltr" aria-label="טלפון"><label class="check"><input type="checkbox" name="emergency" ${c.emergency ? raw('checked') : ''}> חירום</label><input name="notes" value="${c.notes || ''}" aria-label="הערות" placeholder="הערות"><button>שמירה</button></form></td>
-          <td><form method="post" action="/admin/contacts/${c.id}/remove" data-confirm="להסיר את איש הקשר?">${csrf(req)}<button class="link">הסרה</button></form></td></tr>`), 'אין אנשי קשר')}
-          <h3>הוספת איש קשר</h3><form method="post" action="/admin/contacts" class="actions">${csrf(req)}<input name="name" required placeholder="שם"><input name="role" required placeholder="תפקיד (שירות מעליות, אינסטלטור, עירייה…)"><input name="phone" placeholder="טלפון" dir="ltr"><label class="check"><input type="checkbox" name="emergency"> חירום</label><button class="primary">הוספה</button></form></div>`));
+      const contactFields = (c: any) => html`<div class="fields">${field('שם', html`<input name="name" value="${c?.name ?? ''}" required maxlength="80">`)}${field('תפקיד', html`<input name="role" value="${c?.role ?? ''}" required maxlength="80" placeholder="שירות מעליות, אינסטלטור, עירייה…">`)}
+        ${field('טלפון', html`<input name="phone" value="${c?.phone ?? ''}" dir="ltr" maxlength="20" inputmode="tel">`)}${field('הערות', html`<input name="notes" value="${c?.notes ?? ''}" maxlength="200">`)}</div>
+        <label class="toggle-row"><span><b>איש קשר לחירום</b><small>מוצג ראשון אצל הדיירים</small></span><span class="switch"><input type="checkbox" name="emergency" ${c?.emergency ? raw('checked') : ''} aria-label="חירום"><span></span></span></label>`;
+      res.send(page(req, 'מסמכים וקשר', html`<div class="heading"><div><h1>מסמכים וקשר</h1><p>מה שהדיירים רואים בלשונית "מסמכים": תקנון, טפסים ואנשי קשר לחירום.</p></div></div>
+        <div><div class="card"><h2>${icon('folder')} מסמכים (${docs.length})</h2>
+          ${docs.length ? html`<div class="list">${docs.map((d) => html`<div class="list-item wrap"><span class="li-ico">${icon('receipt')}</span><span class="li-main"><b>${d.title}</b><small>${d.category}${d.original_name ? ` · ${d.original_name}` : ''} · עודכן ${fmtDate(new Date(d.updated_at).toISOString().slice(0, 10))}</small></span>
+            <span class="li-side">${d.file_id ? html`<a class="btn small ghost" href="/files/${d.file_id}" target="_blank" rel="noopener">צפייה</a>` : ''}${actionsMenu(html`<form method="post" action="/admin/documents/${d.id}/archive" data-confirm="להסיר את המסמך מהספרייה של הדיירים?">${csrf(req)}<button class="danger">הסרת המסמך</button></form>`)}</span>
+            <details class="edit"><summary class="btn small ghost">${icon('settings')}<span>עריכה / החלפת קובץ</span></summary><form method="post" action="/admin/documents/${d.id}" enctype="multipart/form-data" class="stack">${csrfField}<div class="fields">${field('שם המסמך', html`<input name="title" value="${d.title}" required>`)}${field('קטגוריה', html`<input name="category" value="${d.category}">`)}</div>${fileInput('file', { accept: 'application/pdf,image/*', label: 'החלפת הקובץ (לא חובה)', compact: true })}<div class="actions"><button class="primary">שמירה</button></div></form></details></div>`)}</div>` : empty('עדיין לא הועלו מסמכים. מומלץ להתחיל בתקנון הבניין.', 'folder')}
+          <details class="card sub" ${docs.length ? '' : raw('open')}><summary>${icon('plus')} הוספת מסמך</summary><form method="post" action="/admin/documents" enctype="multipart/form-data" class="stack">${csrfField}<div class="fields">${field('שם המסמך', html`<input name="title" required maxlength="100" placeholder="למשל: תקנון הבניין">`)}${field('קטגוריה', html`<input name="category" value="תקנון וטפסים" maxlength="40">`)}</div>
+            ${field('תיאור (לא חובה)', html`<input name="description" maxlength="200">`)}${fileInput('file', { accept: 'application/pdf,image/*', required: true, label: 'בחירת קובץ', hint: 'PDF או תמונה · עד 10MB' })}<div class="actions"><button class="primary">${icon('check')}<span>העלאה</span></button></div></form></details></div>
+        <div class="card"><h2>${icon('phone')} אנשי קשר (${contacts.length})</h2>
+          ${contacts.length ? html`<div class="list">${contacts.map((c) => html`<div class="list-item wrap"><span class="li-ico ${c.emergency ? 'red' : ''}">${icon(c.emergency ? 'alert' : 'user')}</span><span class="li-main"><b>${c.name}</b><small>${c.role}${c.notes ? ` · ${c.notes}` : ''}</small></span>
+            <span class="li-side">${c.phone ? html`<a class="btn small ghost contact-call" href="tel:${c.phone}">${icon('phone')}<span dir="ltr">${c.phone}</span></a>` : ''}${c.emergency ? tag('חירום', 'red') : ''}${actionsMenu(html`<form method="post" action="/admin/contacts/${c.id}/remove" data-confirm="להסיר את איש הקשר?">${csrf(req)}<button class="danger">הסרת איש הקשר</button></form>`)}</span>
+            <details class="edit"><summary class="btn small ghost">${icon('settings')}<span>עריכה</span></summary><form method="post" action="/admin/contacts/${c.id}" class="stack">${csrf(req)}${contactFields(c)}<div class="actions"><button class="primary">שמירה</button></div></form></details></div>`)}</div>` : empty('עדיין לא הוזנו אנשי קשר', 'phone')}
+          <details class="card sub" ${contacts.length ? '' : raw('open')}><summary>${icon('plus')} הוספת איש קשר</summary><form method="post" action="/admin/contacts" class="stack">${csrf(req)}${contactFields(null)}<div class="actions"><button class="primary">${icon('check')}<span>הוספה</span></button></div></form></details></div></div>`));
     } catch (e) { next(e); }
   });
   app.post('/admin/documents', upload.single('file'), requireCsrf, action(async (req) => { await saveDocument(actorOf(req), { title: String(req.body.title || ''), category: String(req.body.category || ''), description: req.body.description, file: req.file ? { buffer: req.file.buffer, originalName: req.file.originalname } : null }); return '/admin/documents'; }));
@@ -373,19 +438,20 @@ export function adminRoutes2(app: Express) {
   app.get('/admin/settings', async (req, res, next) => {
     try {
       const b = await one(pool, 'SELECT * FROM building WHERE id=1');
-      res.send(page(req, 'הגדרות', html`<h1>הגדרות</h1><form method="post" action="/admin/settings" class="stack">${csrf(req)}
-        <div class="card"><h2>הבניין והוועד</h2><div class="fields">${field('רחוב', html`<input name="street" required value="${b.street}">`)}${field('מספר בית', html`<input name="house_number" required value="${b.house_number}">`)}
-          ${field('כניסה', html`<input name="entrance" value="${b.entrance}">`)}${field('עיר', html`<input name="city" required value="${b.city}">`)}${field('שם הוועד', html`<input name="committee_name" required value="${b.committee_name}">`)}
-          ${field('שם מנהל הוועד', html`<input name="admin_name" required value="${b.admin_name}">`)}${field('טלפון לבירורים', html`<input name="admin_phone" value="${b.admin_phone || ''}" dir="ltr">`)}</div></div>
-        <div class="card"><h2>פרטי מנפיק הקבלות</h2><p class="muted">יש לאשר מול רואה חשבון את הנוסח, פרטי המנפיק ושיטת המספור לפני הנפקה רשמית. המערכת אינה מוסמכת ואינה מצהירה על אישור.</p><div class="fields">
-          ${field('שם המנפיק', html`<input name="issuer_name" value="${b.issuer_name || ''}">`)}${field('מספר מזהה (ת.ז./עוסק)', html`<input name="issuer_id" value="${b.issuer_id || ''}">`)}${field('כתובת המנפיק', html`<input name="issuer_address" value="${b.issuer_address || ''}">`)}</div>
-          ${field('נוסח תחתית הקבלה', html`<input name="receipt_footer" value="${b.receipt_footer || ''}" maxlength="300">`)}
-          <label class="check"><input type="checkbox" name="receipts_live" ${b.receipts_live ? raw('checked') : ''}> הנוסח והמספור אושרו (מסיר את הסימון "ממתין לאישור")</label></div>
-        <div class="card"><h2>ברירות מחדל לדירות חדשות</h2><div class="fields">${field('דמי ועד (₪)', html`<input name="default_fee" required inputmode="decimal" value="${(b.default_fee / 100).toFixed(2)}">`)}
-          ${field('יום תשלום', html`<input type="number" name="default_due_day" min="1" max="28" value="${b.default_due_day}">`)}${field('שיטת גבייה', html`<select name="default_mode">${options([['manual', 'ידנית'], ['automatic', 'אוטומטית']], b.default_mode)}</select>`)}</div>
-          <label class="check"><input type="checkbox" name="apply_all"> להחיל את דמי הוועד ויום התשלום על כל הדירות הפעילות החל מחודש:</label><input type="month" name="apply_month" value="${today().slice(0, 7)}" style="max-width:220px">
-          <small class="muted">שיטת הגבייה של כל דירה נשמרת. חיובים שכבר נוצרו אינם משתנים.</small></div>
-        <div class="actions"><button class="primary">שמירת הגדרות</button></div></form>`));
+      res.send(page(req, 'הגדרות', html`<div class="heading"><div><h1>הגדרות</h1><p>פרטי הבניין, פרטי הקבלות וברירות המחדל לדירות חדשות.</p></div></div>
+        <form method="post" action="/admin/settings" class="stack">${csrf(req)}
+        <div class="card"><h2>${icon('building')} הבניין והוועד</h2><div class="fields">${field('רחוב', html`<input name="street" required value="${b.street}">`)}${field('מספר בית', html`<input name="house_number" required value="${b.house_number}">`)}
+          ${field('כניסה', html`<input name="entrance" value="${b.entrance}">`)}${field('עיר', html`<input name="city" required value="${b.city}">`)}</div>
+          <div class="fields">${field('שם הוועד', html`<input name="committee_name" required value="${b.committee_name}">`, 'מופיע בקבלות ובתזכורות')}${field('שם מנהל הוועד', html`<input name="admin_name" required value="${b.admin_name}">`)}${field('טלפון לבירורים', html`<input name="admin_phone" value="${b.admin_phone || ''}" dir="ltr" inputmode="tel">`, 'מופיע בתזכורות')}</div></div>
+        <div class="card" id="issuer"><h2>${icon('receipt')} פרטי מנפיק הקבלות</h2><p class="muted">את הנוסח, פרטי המנפיק ושיטת המספור יש לאשר מול רואה חשבון לפני הנפקה רשמית. המערכת אינה מוסמכת ואינה מצהירה על אישור.</p><div class="fields">
+          ${field('שם המנפיק', html`<input name="issuer_name" value="${b.issuer_name || ''}">`)}${field('מספר מזהה (ת.ז. / עוסק)', html`<input name="issuer_id" value="${b.issuer_id || ''}" dir="ltr" inputmode="numeric">`)}${field('כתובת המנפיק', html`<input name="issuer_address" value="${b.issuer_address || ''}">`)}</div>
+          ${field('נוסח בתחתית הקבלה', html`<input name="receipt_footer" value="${b.receipt_footer || ''}" maxlength="300">`)}
+          <label class="toggle-row"><span><b>הנוסח והמספור אושרו על ידי רואה חשבון</b><small>${b.receipts_live ? 'הקבלות מונפקות ללא סימון "ממתין לאישור"' : 'כרגע כל קבלה מסומנת "ממתין לאישור"'}</small></span><span class="switch"><input type="checkbox" name="receipts_live" ${b.receipts_live ? raw('checked') : ''} aria-label="הנוסח אושר"><span></span></span></label></div>
+        <div class="card"><h2>${icon('coins')} ברירות מחדל לדירות חדשות</h2><div class="fields">${field('דמי ועד חודשיים', html`<div class="suffix-input"><input name="default_fee" required inputmode="decimal" value="${(b.default_fee / 100).toFixed(2)}"><span>₪</span></div>`)}
+          ${field('יום תשלום בחודש', html`<select name="default_due_day">${options(Array.from({ length: 28 }, (_, i) => [String(i + 1), `${i + 1} לחודש`]), String(b.default_due_day))}</select>`)}${field('שיטת גבייה', html`<select name="default_mode">${options([['manual', 'ידנית – פתוח עד רישום'], ['automatic', 'אוטומטית (הו״ק / אשראי)']], b.default_mode)}</select>`)}</div>
+          <label class="toggle-row"><span><b>להחיל את דמי הוועד ויום התשלום גם על כל הדירות הקיימות</b><small>שיטת הגבייה של כל דירה נשמרת. חיובים שכבר נוצרו אינם משתנים.</small></span><span class="switch"><input type="checkbox" name="apply_all" aria-label="להחיל על כל הדירות"><span></span></span></label>
+          ${field('החל מחודש', monthSelect('apply_month', today(), { label: 'החל מחודש' }))}</div>
+        <div class="save-bar"><button class="primary big">${icon('check')}<span>שמירת הגדרות</span></button></div></form>`));
     } catch (e) { next(e); }
   });
   app.post('/admin/settings', action(async (req, res) => {
@@ -411,10 +477,16 @@ export function adminRoutes2(app: Express) {
 
   // ------------------------------------------------------------ exports, audit, dev mailbox
   app.get('/admin/exports', (req, res) => {
-    const y = today().slice(0, 4);
-    res.send(page(req, 'דוחות Excel', html`<h1>דוחות Excel</h1><div class="card"><form method="get" action="/admin/exports.xlsx" class="actions">
-      <label class="field">מתאריך<input type="date" name="from" required value="${y}-01-01"></label><label class="field">עד תאריך<input type="date" name="to" required value="${monthEnd(today())}"></label><button class="primary">הורדת קובץ Excel</button></form>
-      <p class="muted">גיליונות: סיכום והגדרות (ברוטו מול נטו), מצב דירות, חיובים, תשלומים, שיוכים, תשלומי הסדר, קבלות וביטולים, הוצאות, התאמת סליקה. סכומים ותאריכים נשמרים כמספרים ותאריכים אמיתיים.</p></div>`));
+    const y = today().slice(0, 4), m0 = monthStart(today());
+    const pm = monthStart(new Date(Date.UTC(Number(y), Number(today().slice(5, 7)) - 2, 1)).toISOString().slice(0, 10));
+    const presets: [string, string, string][] = [['החודש', m0, monthEnd(m0)], ['החודש הקודם', pm, monthEnd(pm)], ['מתחילת השנה', `${y}-01-01`, monthEnd(today())], ['השנה שעברה', `${Number(y) - 1}-01-01`, `${Number(y) - 1}-12-31`]];
+    const sheets = ['סיכום (ברוטו מול נטו)', 'מצב דירות', 'חיובים', 'תשלומים', 'שיוכים', 'תשלומי הסדר', 'קבלות וביטולים', 'הוצאות', 'התאמת סליקה'];
+    res.send(page(req, 'דוחות Excel', html`<div class="heading"><div><h1>דוחות Excel</h1><p>קובץ אחד עם כל הנתונים לתקופה – לשמירה, לרואה החשבון או לאסיפת דיירים.</p></div></div>
+      <div class="card"><h2>${icon('calendar')} בחירת תקופה</h2><div class="chips">${presets.map(([l, f, t]) => html`<button type="button" class="chip" data-from="${f}" data-to="${t}" data-form="#export-form">${l}</button>`)}</div>
+        <form method="get" action="/admin/exports.xlsx" class="stack" id="export-form"><div class="fields"><label class="field"><span class="label">מתאריך</span><input type="date" name="from" required value="${y}-01-01"></label><label class="field"><span class="label">עד תאריך</span><input type="date" name="to" required value="${monthEnd(today())}"></label></div>
+        <div class="actions"><button class="primary big">${icon('download')}<span>הורדת קובץ Excel</span></button></div></form></div>
+      <div class="card"><h2>${icon('sheet')} מה יש בקובץ</h2><div class="sheet-tags">${sheets.map((x) => html`<span class="tag violet">${x}</span>`)}</div>
+        <p class="muted" style="margin-top:.8rem">סכומים ותאריכים נשמרים כמספרים ותאריכים אמיתיים, כך שאפשר לסכם ולמיין ב-Excel. "ברוטו" = כל מה שנזקף לזכות הדירות; "נטו" = מה שהועבר בפועל מחברת הגבייה אחרי עמלות.</p></div>`));
   });
   app.get('/admin/exports.xlsx', async (req, res, next) => {
     try {
@@ -429,26 +501,31 @@ export function adminRoutes2(app: Express) {
   });
   app.get('/admin/audit', async (req, res, next) => {
     try {
-      const list = await q(pool, 'SELECT * FROM audit_log ORDER BY id DESC LIMIT 300');
-      res.send(page(req, 'יומן פעולות', html`<h1>יומן פעולות</h1>${table(['מתי', 'מי', 'פעולה', 'ישות', 'פרטים'], list.map((l) => html`<tr><td>${fmtDateTime(l.at)}</td><td>${l.actor_type}${l.actor_id ? ` #${l.actor_id}` : ''}</td><td>${l.action}</td><td>${l.entity} ${l.entity_id ?? ''}</td><td><small>${JSON.stringify(l.details).slice(0, 240)}</small></td></tr>`))}`));
+      const list = await q(pool, `SELECT l.*, a.name AS admin_name, r.full_name AS resident_name FROM audit_log l LEFT JOIN admins a ON l.actor_type='admin' AND a.id=l.actor_id LEFT JOIN residents r ON l.actor_type='resident' AND r.id=l.actor_id ORDER BY l.id DESC LIMIT 300`);
+      res.send(page(req, 'יומן פעולות', html`<div class="heading"><div><h1>יומן פעולות</h1><p>כל שינוי במערכת נרשם כאן: מי, מתי ומה. שום רישום כספי לא נמחק.</p></div></div>
+        <div class="card"><label class="search wide">${icon('search')}<input type="search" data-filter="#audit-list" placeholder="חיפוש בפעולות" aria-label="חיפוש ביומן"></label>
+        <div id="audit-list">${table(['מתי', 'מי', 'פעולה', ['פרטים', 'opt']], list.map((l) => html`<tr><td class="nowrap">${fmtDateTime(l.at)}</td><td>${l.actor_type === 'system' ? html`<span class="muted">המערכת</span>` : l.admin_name || l.resident_name || `${l.actor_type} #${l.actor_id}`}</td>
+          <td><b>${AUDIT_HE[l.action] ?? l.action}</b><br><small class="muted">${l.entity} ${l.entity_id ?? ''}</small></td><td><details class="why"><summary>פרטים</summary><small class="ltr">${JSON.stringify(l.details).slice(0, 400)}</small></details></td></tr>`), 'היומן ריק')}</div></div>`));
     } catch (e) { next(e); }
   });
   app.get('/admin/dev-mailbox', async (req, res, next) => {
     try {
-      if (!devToolsEnabled()) return res.status(404).send('not found');
+      if (!devToolsEnabled()) return res.status(404).send(page(req, 'לא נמצא', notFound()));
       const list = await q(pool, 'SELECT * FROM dev_mailbox ORDER BY id DESC LIMIT 50');
-      res.send(page(req, 'תיבת דואר לבדיקות', html`<h1>תיבת דואר לבדיקות</h1><p>זמין רק בסביבת פיתוח/הדגמה. שום הודעה לא נשלחת החוצה.</p>
-        ${list.length ? list.map((m) => html`<div class="card"><p><b>${m.subject}</b> · אל <span dir="ltr">${m.to_email}</span> · ${fmtDateTime(m.created_at)}</p><pre class="mail">${m.body_text}</pre></div>`) : empty('אין הודעות')}`));
+      res.send(page(req, 'תיבת דואר לבדיקות', html`<div class="heading"><div><h1>תיבת דואר לבדיקות</h1><p>במצב הדגמה שום הודעה לא נשלחת החוצה – כל המיילים (קישורי כניסה ותזכורות) מגיעים לכאן.</p></div></div>
+        ${list.length ? html`<div class="list">${list.map((m) => { const link = /https?:\/\/\S+#\S+/.exec(m.body_text)?.[0]; return html`<div class="card"><h2>${icon(link ? 'user' : 'bell')} ${m.subject}</h2><p class="muted">אל <span class="ltr">${m.to_email}</span> · ${fmtDateTime(m.created_at)}</p>${link ? html`<p><a class="btn primary" href="${link}" target="_blank" rel="noopener">${icon('arrow')}<span>פתיחת קישור הכניסה (בחלון חדש)</span></a></p>` : ''}<details><summary>תוכן ההודעה</summary><pre class="mail">${m.body_text}</pre></details></div>`; })}</div>` : empty('אין הודעות עדיין', 'message')}`));
     } catch (e) { next(e); }
   });
 }
 
 function pollForm(req: Request, act: string, p: any, opts: { id: number; label: string }[]): Raw {
   const rows = [...opts.map((o) => ({ id: String(o.id), label: o.label })), { id: '', label: '' }, { id: '', label: '' }].slice(0, Math.max(opts.length + 2, 3));
-  const dl = p ? new Date(p.deadline) : new Date(Date.now() + 7 * 86400000);
-  const local = new Date(dl.getTime() - dl.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-  return html`<form method="post" action="${act}" class="stack">${csrf(req)}${field('שאלת ההצבעה', html`<input name="question" required maxlength="200" value="${p?.question ?? ''}">`)}
-    ${field('הסבר', html`<input name="description" maxlength="400" value="${p?.description ?? ''}">`)}${field('מועד סיום', html`<input type="datetime-local" name="deadline" required value="${local}">`, 'לפי שעון המחשב')}
-    <fieldset><legend>אפשרויות</legend>${rows.map((o) => html`<input type="hidden" name="optId" value="${o.id}"><input name="opt" value="${o.label}" maxlength="120" placeholder="אפשרות" style="margin-bottom:.4rem">`)}</fieldset>
-    <button class="primary">${p ? 'שמירה' : 'יצירת הצבעה (טיוטה)'}</button></form>`;
+  const dl = toJerusalem(p ? p.deadline : new Date(Date.now() + 7 * 86400000));
+  const times = Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`);
+  if (!times.includes(dl.time)) times.push(dl.time);
+  return html`<form method="post" action="${act}" class="stack">${csrf(req)}${field('שאלת ההצבעה', html`<input name="question" required maxlength="200" value="${p?.question ?? ''}" placeholder="למשל: האם להחליף את דלת הכניסה?">`)}
+    ${field('הסבר לדיירים (לא חובה)', html`<input name="description" maxlength="400" value="${p?.description ?? ''}">`)}
+    <div class="fields">${field('ההצבעה נסגרת בתאריך', html`<input type="date" name="deadline_date" required value="${dl.date}">`)}${field('בשעה', html`<select name="deadline_time">${options(times.sort().map((t) => [t, t]), dl.time)}</select>`, 'שעון ישראל')}</div>
+    <fieldset><legend>אפשרויות</legend>${rows.map((o, i) => html`<input type="hidden" name="optId" value="${o.id}"><input name="opt" value="${o.label}" maxlength="120" placeholder="אפשרות ${i + 1}${i > 1 ? ' (לא חובה)' : ''}" aria-label="אפשרות ${i + 1}">`)}</fieldset>
+    <div class="actions"><button class="primary">${icon('check')}<span>${p ? 'שמירת השינויים' : 'יצירת טיוטה'}</span></button>${p ? '' : html`<small class="muted">ההצבעה תפורסם לדיירים רק אחרי "פרסום לדיירים".</small>`}</div></form>`;
 }
