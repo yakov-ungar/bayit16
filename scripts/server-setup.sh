@@ -26,7 +26,11 @@ if [ -f .env ]; then
   echo ".env already exists – keeping it (delete it to reconfigure)."
 else
   DOMAIN=$(ask "Domain name for the site (its DNS A record must point to this server), e.g. bayit16.example.org")
+  DOMAIN=$(printf '%s' "$DOMAIN" | sed -E 's#^[a-zA-Z]+://##; s#/.*$##' | tr 'A-Z' 'a-z')   # accept "http://name/" too
   [ -n "$DOMAIN" ] || { echo "A domain is required for HTTPS."; exit 1; }
+  printf '%s' "$DOMAIN" | grep -Eq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$' \
+    || { echo "'$DOMAIN' is not a valid host name (example: bayit16.203.0.113.25.sslip.io)."; exit 1; }
+  echo "Using domain: $DOMAIN"
   echo "Mode: 'demo' = fictional data for review (no real email is sent); 'production' = real use."
   MODE=$(ask "Mode (demo/production)" "demo")
   SMTP_URL=""; MAIL_FROM=""; MAIL_MODE="devbox"
