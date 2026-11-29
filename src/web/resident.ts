@@ -5,7 +5,7 @@ import { fmtDate, fmtDateTime, today } from '../lib/clock.js';
 import { requestLoginLink, consumeLoginToken, createSession, revokeSession } from '../services/auth.js';
 import { apartmentStatus, KIND_LABEL, METHOD_LABEL, SOURCE_LABEL } from '../services/ledger.js';
 import { createTicket, vote, pollResults } from '../services/community.js';
-import { page, html, raw, csrf, money, table, field, tag, empty, Raw } from './html.js';
+import { page, html, raw, csrf, money, table, field, tag, empty, Raw, kpi } from './html.js';
 import { action, upload, requireCsrf, SESSION_COOKIE, cookieOpts, setFlash } from './app.js';
 import { requireResident, intParam } from './guards.js';
 import { residentMaySeeDate } from './shared.js';
@@ -96,12 +96,12 @@ export function residentRoutes(app: Express) {
           WHERE p.apartment_id=$1 AND p.payment_date >= $2 ORDER BY p.payment_date DESC, p.id DESC LIMIT 60`, [s.apartmentId, from]);
       const state = st.overdue > 0 ? tag('יש יתרה בפיגור', 'red') : st.plan && !st.plan.completed ? tag('עומד בהסדר', 'green') : tag('החשבון מעודכן', 'green');
       res.send(page(req, 'החשבון שלי', html`
-        <div class="heading"><div><h1>שלום ${s.name}</h1><p>דירה ${apt.number} · משפחת ${apt.family_name} · ${state}</p></div></div>
+        <div class="card hero"><div class="actions"><span class="avatar" aria-hidden="true">${String(s.name).charAt(0)}</span><div><h1>שלום ${s.name}</h1><p>דירה ${apt.number} · משפחת ${apt.family_name}</p></div></div><div>${state}</div></div>
         <div class="kpis">
-          <div class="card metric featured"><span>יתרה בפיגור</span><strong>${money(st.overdue)}</strong><span>${st.overdue ? 'חיובים שמועד התשלום שלהם עבר' : 'אין חוב בפיגור'}</span></div>
-          <div class="card metric"><span>לתשלום היום</span><strong>${money(st.dueToday)}</strong></div>
-          <div class="card metric"><span>דמי ועד החודש</span><strong>${st.currentMonthDues ? (st.currentMonthDues.open === 0 ? tag('שולם', 'green') : money(st.currentMonthDues.open)) : '—'}</strong>${st.currentMonthDues ? html`<span>מועד: ${fmtDate(st.currentMonthDues.due_date)}</span>` : ''}</div>
-          <div class="card metric"><span>זכות לטובת הדירה</span><strong>${money(st.credit)}</strong><span>${st.credit ? 'תקוזז מחיובים הבאים' : ''}</span></div>
+          ${kpi('יתרה בפיגור', money(st.overdue), st.overdue ? 'חיובים שמועד התשלום שלהם עבר' : 'אין חוב בפיגור', { icon: st.overdue ? 'alert' : 'check', tone: 'featured' })}
+          ${kpi('דמי ועד החודש', st.currentMonthDues ? (st.currentMonthDues.open === 0 ? 'שולם ✓' : money(st.currentMonthDues.open)) : '—', st.currentMonthDues ? `מועד: ${fmtDate(st.currentMonthDues.due_date)}` : undefined, { icon: 'calendar', tone: st.currentMonthDues && st.currentMonthDues.open === 0 ? 'good' : 'warn' })}
+          ${kpi('לתשלום היום', money(st.dueToday), undefined, { icon: 'coins' })}
+          ${kpi('זכות לטובת הדירה', money(st.credit), st.credit ? 'תקוזז מחיובים הבאים' : undefined, { icon: 'wallet', tone: 'good' })}
         </div>
         ${planBlock(st.plan)}
         <div class="card"><h2>חיובים פתוחים</h2>${table(['תיאור', 'סוג', 'מועד', ['פתוח', 'num'], 'מצב'], openRows.map((c) => html`<tr><td>${c.description}</td><td>${KIND_LABEL[c.kind]}</td><td>${fmtDate(c.due_date)}</td><td class="num">${money(c.open)}</td>

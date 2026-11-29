@@ -115,3 +115,21 @@ export async function buildWorkbook(from: string, to: string): Promise<Buffer> {
   const buf = await wb.xlsx.writeBuffer();
   return Buffer.from(buf as ArrayBuffer);
 }
+
+/** Gross collected and expenses per month, oldest first, ending with `endMonth`. */
+export async function monthlySeries(db: Db, endMonth: string, count = 6) {
+  const out: { month: string; gross: number; expenses: number }[] = [];
+  for (let i = count - 1; i >= 0; i--) {
+    const m = monthStart(addMonthsLocal(endMonth, -i));
+    const e = monthEnd(m);
+    const g = await one(db, `SELECT COALESCE(sum(amount),0)::bigint s FROM payments WHERE payment_date BETWEEN $1 AND $2 AND status='active'`, [m, e]);
+    const x = await one(db, `SELECT COALESCE(sum(amount),0)::bigint s FROM expenses WHERE expense_date BETWEEN $1 AND $2 AND archived_at IS NULL`, [m, e]);
+    out.push({ month: m, gross: Number(g!.s), expenses: Number(x!.s) });
+  }
+  return out;
+}
+function addMonthsLocal(d: string, n: number) {
+  const [y, mo] = d.split('-').map(Number);
+  const idx = y * 12 + (mo - 1) + n;
+  return `${Math.floor(idx / 12)}-${String((idx % 12) + 1).padStart(2, '0')}-01`;
+}

@@ -60,7 +60,7 @@ export function createApp() {
   if (config.trustProxy) app.set('trust proxy', 1);
   app.use((req, res, next) => {
     res.set({
-      'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://wa.me",
+      'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; manifest-src 'self'; worker-src 'self'; font-src 'self'; form-action 'self' https://wa.me",
       'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
       'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
     });
@@ -68,6 +68,10 @@ export function createApp() {
     next();
   });
   app.use('/static', express.static(publicDir, { maxAge: '1h', index: false }));
+  // PWA: manifest + service worker at the root scope. The worker caches public assets only (see public/sw.js).
+  app.get('/manifest.webmanifest', (_req, res) => { res.type('application/manifest+json').set('Cache-Control', 'public, max-age=3600').sendFile(path.join(publicDir, 'manifest.webmanifest')); });
+  app.get('/sw.js', (_req, res) => { res.type('application/javascript').set({ 'Cache-Control': 'no-cache', 'Service-Worker-Allowed': '/' }).sendFile(path.join(publicDir, 'sw.js')); });
+  app.get('/favicon.ico', (_req, res) => res.redirect(301, '/static/icons/favicon.svg'));
   app.get('/healthz', (_req, res) => res.json({ ok: true }));
   app.use(cookieParser());
   app.use(express.urlencoded({ extended: false, limit: '300kb' }));

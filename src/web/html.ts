@@ -20,48 +20,141 @@ export function html(strings: TemplateStringsArray, ...vals: unknown[]): Raw {
   return new Raw(out);
 }
 
-export const money = (a: number | null | undefined) => html`<span dir="ltr">${fmtMoney(a ?? 0)}</span>`;
+// ------------------------------------------------------------------ icons (inline SVG, stroke = currentColor)
+const ICON_PATHS: Record<string, string> = {
+  home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/>',
+  building: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1M9 15h1M14 15h1M10 21v-3h4v3"/>',
+  import: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="m9 14 2 2 4-4"/>',
+  tag: '<path d="M20 12 12 20l-8-8V4h8z"/><circle cx="8" cy="8" r="1.5"/>',
+  receipt: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
+  wallet: '<rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M16 15h2"/><path d="M6 6V5a2 2 0 0 1 2-2h8"/>',
+  bell: '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  sheet: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/>',
+  message: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
+  vote: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="m8 12 3 3 5-6"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  settings: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+  history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  logout: '<path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3"/><path d="m14 7 5 5-5 5"/><path d="M19 12H9"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
+  coins: '<circle cx="12" cy="12" r="9"/><path d="M15 9.5c-.5-1-1.6-1.5-3-1.5-1.7 0-3 .9-3 2.2 0 3 6 1.6 6 4.6 0 1.3-1.3 2.2-3 2.2-1.4 0-2.6-.6-3-1.6M12 6v2M12 16v2"/>',
+  alert: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/>',
+  check: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+  chart: '<path d="M4 20V10M10 20V4M16 20v-7M2 20h20"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  download: '<path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+  phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
+  install: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 7v7"/><path d="m9 11 3 3 3-3"/><path d="M11 18h2"/>',
+  arrow: '<path d="m10 6-6 6 6 6"/><path d="M4 12h16"/>',
+};
+export function icon(name: string, cls = 'ico'): Raw {
+  return raw(`<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICON_PATHS[name] ?? ''}</svg>`);
+}
+
+export const money = (a: number | null | undefined) => html`<span class="money" dir="ltr">${fmtMoney(a ?? 0)}</span>`;
 export const csrf = (req: Request) => html`<input type="hidden" name="_csrf" value="${(req as any).session?.csrf ?? (req as any).preCsrf ?? ''}">`;
 export function tag(text: string, color: 'green' | 'amber' | 'red' | 'violet' | 'gray') { return html`<span class="tag ${color}">${text}</span>`; }
 
-const ADMIN_NAV: [string, [string, string][]][] = [
-  ['ניהול שוטף', [['/admin', 'סקירה כללית'], ['/admin/apartments', 'דירות ודיירים'], ['/admin/imports', 'התאמות וייבוא'], ['/admin/assessments', 'חיובים מיוחדים'],
-    ['/admin/receipts', 'קבלות'], ['/admin/expenses', 'הוצאות'], ['/admin/reminders', 'תזכורות'], ['/admin/exports', 'דוחות Excel']]],
-  ['קהילת הבניין', [['/admin/tickets', 'פניות ורעיונות'], ['/admin/polls', 'סקרים והצבעות'], ['/admin/documents', 'מסמכים וקשר']]],
-  ['מערכת', [['/admin/settings', 'הגדרות'], ['/admin/audit', 'יומן פעולות']]],
+type NavItem = [href: string, label: string, icon: string];
+const ADMIN_NAV: [string, NavItem[]][] = [
+  ['ניהול שוטף', [['/admin', 'סקירה כללית', 'home'], ['/admin/apartments', 'דירות ודיירים', 'building'], ['/admin/imports', 'התאמות וייבוא', 'import'],
+    ['/admin/assessments', 'חיובים מיוחדים', 'tag'], ['/admin/receipts', 'קבלות', 'receipt'], ['/admin/expenses', 'הוצאות', 'wallet'],
+    ['/admin/reminders', 'תזכורות', 'bell'], ['/admin/exports', 'דוחות Excel', 'sheet']]],
+  ['קהילת הבניין', [['/admin/tickets', 'פניות ורעיונות', 'message'], ['/admin/polls', 'סקרים והצבעות', 'vote'], ['/admin/documents', 'מסמכים וקשר', 'folder']]],
+  ['מערכת', [['/admin/settings', 'הגדרות', 'settings'], ['/admin/audit', 'יומן פעולות', 'history']]],
 ];
-const RESIDENT_NAV: [string, [string, string][]][] = [['האזור שלי', [['/me', 'החשבון שלי'], ['/tickets', 'פניות ורעיונות'], ['/polls', 'סקרים והצבעות'], ['/docs', 'מסמכים וקשר']]]];
+const RESIDENT_NAV: [string, NavItem[]][] = [['האזור שלי', [['/me', 'החשבון שלי', 'home'], ['/tickets', 'פניות ורעיונות', 'message'], ['/polls', 'סקרים והצבעות', 'vote'], ['/docs', 'מסמכים וקשר', 'folder']]]];
+const ADMIN_TABS: NavItem[] = [['/admin', 'סקירה', 'home'], ['/admin/apartments', 'דירות', 'building'], ['/admin/imports', 'ייבוא', 'import'], ['/admin/tickets', 'פניות', 'message']];
+const RESIDENT_TABS: NavItem[] = [['/me', 'החשבון', 'home'], ['/tickets', 'פניות', 'message'], ['/polls', 'הצבעות', 'vote'], ['/docs', 'מסמכים', 'folder']];
+
+const isActive = (href: string, path: string) => href === path || (href !== '/admin' && path.startsWith(href + '/'));
+
+function head(title: string): Raw {
+  return html`<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex"><meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#4f4a9a" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#16172a" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="apple-mobile-web-app-title" content="בית 16">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/static/icons/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+<link rel="preload" href="/static/fonts/heebo-hebrew-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<title>${title} · בית 16</title><link rel="stylesheet" href="/static/app.css?v=2"></head>`;
+}
+const brand = html`<div class="brand"><span class="mark" aria-hidden="true">16</span><div><b>בית 16</b><small>יהודה המכבי 16 · כניסה ג׳</small></div></div>`;
 
 export function page(req: Request, title: string, body: Raw, opts: { bare?: boolean } = {}): string {
   const s = (req as any).session;
   const flash = (req as any).flash as { ok?: string; err?: string } | undefined;
-  const flashHtml = html`${flash?.ok ? html`<div class="flash ok" role="status">${flash.ok}</div>` : ''}${flash?.err ? html`<div class="flash err" role="alert">${flash.err}</div>` : ''}`;
-  const head = html`<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex"><title>${title} · בית 16</title><link rel="stylesheet" href="/static/app.css"></head>`;
-  const demo = isDemo() ? html`<div class="demo-banner">מצב הדגמה – כל הנתונים בדויים. קבלות מסומנות "הדגמה".</div>` : '';
+  const flashHtml = html`${flash?.ok ? html`<div class="flash ok" role="status">${icon('check')}<span>${flash.ok}</span></div>` : ''}${flash?.err ? html`<div class="flash err" role="alert">${icon('alert')}<span>${flash.err}</span></div>` : ''}`;
+  const demo = isDemo() ? html`<div class="demo-banner">מצב הדגמה · כל הנתונים בדויים · קבלות מסומנות "הדגמה"</div>` : '';
+  const script = html`<script src="/static/app.js?v=2" defer></script>`;
   if (opts.bare || !s) {
-    return html`${head}<body>${demo}<main id="main" class="center">${flashHtml}${body}</main><script src="/static/app.js"></script></body></html>`.s;
+    return html`${head(title)}<body class="bare">${demo}<main id="main" class="auth">${brand}${flashHtml}${body}</main>${script}</body></html>`.s;
   }
-  const nav = s.userType === 'admin' ? ADMIN_NAV : RESIDENT_NAV;
+  const admin = s.userType === 'admin';
+  const nav = admin ? ADMIN_NAV : RESIDENT_NAV;
+  const tabs = admin ? ADMIN_TABS : RESIDENT_TABS;
   const path = req.path;
-  const logoutAction = s.userType === 'admin' ? '/admin/logout' : '/logout';
-  return html`${head}<body data-idle-minutes="${s.idleMinutes}"><a class="skip" href="#main">דילוג לתוכן</a>${demo}
-<div class="layout"><aside><div class="brand"><span class="mark">16</span><div><b>בית 16</b><small>יהודה המכבי 16 ג׳</small></div></div>
-<nav aria-label="ניווט ראשי">${nav.map(([g, items]) => html`<div class="navgroup">${g}</div>${items.map(([href, label]) => html`<a href="${href}" class="${(href === path || (href !== '/admin' && path.startsWith(href + '/'))) ? 'active' : ''}" ${href === path ? raw('aria-current="page"') : ''}>${label}</a>`)}`)}</nav>
-<div class="sidefoot">${s.userType === 'admin' ? 'מנהל: ' : 'מחובר/ת: '}<b>${s.name}</b></div></aside>
-<div class="work"><header class="top"><div class="muted">${s.userType === 'admin' ? 'ניהול ועד הבית' : 'אזור דיירים'} · ${title}</div>
-<form id="logout-form" method="post" action="${logoutAction}" class="inline">${csrf(req)}<button type="submit" class="primary">יציאה</button></form></header>
-<main id="main" class="page">${flashHtml}${body}</main></div></div>
-<div id="idle-warn" class="idle-warn" role="alert">לא זוהתה פעילות. היציאה תתבצע בעוד <b>60</b> שניות – הזיזו את העכבר כדי להישאר.</div>
-<script src="/static/app.js"></script></body></html>`.s;
+  const logoutAction = admin ? '/admin/logout' : '/logout';
+  const initial = String(s.name || '?').trim().charAt(0);
+  return html`${head(title)}<body class="${admin ? 'is-admin' : 'is-resident'}" data-idle-minutes="${s.idleMinutes}"><a class="skip" href="#main">דילוג לתוכן</a>${demo}
+<div class="shell">
+  <aside class="sidebar" id="sidebar" aria-label="תפריט ראשי">
+    <div class="sidebar-head">${brand}<button type="button" class="iconbtn only-mobile" data-nav-close aria-label="סגירת התפריט">${icon('close')}</button></div>
+    <nav>${nav.map(([g, items]) => html`<div class="navgroup">${g}</div>${items.map(([href, label, ic]) => html`<a href="${href}" class="navlink ${isActive(href, path) ? 'active' : ''}" ${href === path ? raw('aria-current="page"') : ''}>${icon(ic)}<span>${label}</span></a>`)}`)}</nav>
+    <div class="sidefoot"><span class="avatar" aria-hidden="true">${initial}</span><div><b>${s.name}</b><small>${admin ? 'מנהל הוועד' : 'דייר/ת'}</small></div></div>
+    <button type="button" class="btn ghost install-btn" data-install hidden>${icon('install')}<span>התקנת האפליקציה</span></button>
+  </aside>
+  <div class="scrim" data-nav-close aria-hidden="true"></div>
+  <div class="main-col">
+    <header class="appbar">
+      <button type="button" class="iconbtn menu-btn" data-nav-open aria-controls="sidebar" aria-expanded="false" aria-label="פתיחת התפריט">${icon('menu')}</button>
+      <div class="appbar-title"><small>${admin ? 'ניהול ועד הבית' : 'אזור דיירים'}</small><b>${title}</b></div>
+      <form id="logout-form" method="post" action="${logoutAction}">${csrf(req)}<button type="submit" class="btn ghost logout">${icon('logout')}<span>יציאה</span></button></form>
+    </header>
+    <main id="main" class="page">${flashHtml}${body}</main>
+  </div>
+</div>
+<nav class="tabbar" aria-label="ניווט מהיר">${tabs.map(([href, label, ic]) => html`<a href="${href}" class="${isActive(href, path) ? 'active' : ''}" ${href === path ? raw('aria-current="page"') : ''}>${icon(ic)}<span>${label}</span></a>`)}${admin ? html`<button type="button" data-nav-open aria-controls="sidebar" aria-label="עוד">${icon('more')}<span>עוד</span></button>` : ''}</nav>
+<div id="idle-warn" class="idle-warn" role="alert">לא זוהתה פעילות. היציאה תתבצע בעוד <b>60</b> שניות – געו במסך כדי להישאר.</div>
+${script}</body></html>`.s;
 }
 
-export const empty = (text: string) => html`<div class="empty">${text}</div>`;
-export function table(headers: (string | [string, 'num'])[], rows: Raw[], emptyText = 'אין נתונים להצגה') {
+export const empty = (text: string, ic = 'folder') => html`<div class="empty">${icon(ic, 'ico ico-lg')}<p>${text}</p></div>`;
+
+/** Table that becomes labelled cards on small screens (each <td> gets data-label from its header). */
+/** Header: 'label', or [label, flags] where flags may include 'num' (numeric) and 'opt' (hidden in phone card view). */
+type Header = string | [string, string];
+export function table(headers: Header[], rows: Raw[], emptyText = 'אין נתונים להצגה') {
   if (!rows.length) return empty(emptyText);
-  return html`<div class="tablewrap"><table><thead><tr>${headers.map((h) => Array.isArray(h) ? html`<th class="num" scope="col">${h[0]}</th>` : html`<th scope="col">${h}</th>`)}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  const labels = headers.map((h) => (Array.isArray(h) ? h[0] : h));
+  const opt = headers.map((h) => Array.isArray(h) && h[1].includes('opt'));
+  const labelled = rows.map((r) => {
+    let i = 0;
+    return raw(r.s.replace(/<td(?=[\s>])/g, () => { const k = i++; const l = labels[k] ?? ''; return `<td${l ? ` data-label="${esc(l)}"` : ''}${opt[k] ? ' data-opt' : ''}`; }));
+  });
+  return html`<div class="tablewrap"><table class="rtable"><thead><tr>${headers.map((h) => Array.isArray(h) ? html`<th class="${h[1].includes('num') ? 'num' : ''}" scope="col">${h[0]}</th>` : html`<th scope="col">${h}</th>`)}</tr></thead><tbody>${labelled}</tbody></table></div>`;
 }
-export function field(label: string, input: Raw, hint?: string) { return html`<label class="field">${label}${input}${hint ? html`<small>${hint}</small>` : ''}</label>`; }
+export function field(label: string, input: Raw, hint?: string) { return html`<label class="field"><span class="label">${label}</span>${input}${hint ? html`<small>${hint}</small>` : ''}</label>`; }
 export function options(list: [string, string][], selected?: string | null) {
   return list.map(([v, l]) => html`<option value="${v}" ${String(selected ?? '') === v ? raw('selected') : ''}>${l}</option>`);
+}
+/** KPI tile. */
+export function kpi(label: string, value: Raw | string | number, sub?: Raw | string, o: { icon?: string; tone?: 'featured' | 'good' | 'warn' | 'bad' } = {}) {
+  return html`<div class="card metric ${o.tone ?? ''}">${o.icon ? html`<span class="metric-ico">${icon(o.icon)}</span>` : ''}<span class="metric-label">${label}</span><strong>${value}</strong>${sub ? html`<span class="metric-sub">${sub}</span>` : ''}</div>`;
+}
+/** Compact "פעולות" disclosure menu for secondary / destructive actions. */
+export function actionsMenu(content: Raw, label = 'פעולות') {
+  return html`<details class="menu"><summary class="btn ghost small">${icon('more')}<span>${label}</span></summary><div class="menu-body">${content}</div></details>`;
+}
+/** Sticky in-page section links. */
+export function sectionNav(items: [href: string, label: string][]) {
+  return html`<nav class="section-nav" aria-label="קפיצה לאזור בדף">${items.map(([h, l]) => html`<a href="${h}">${l}</a>`)}</nav>`;
 }

@@ -106,6 +106,24 @@ You can also skip Docker: install Node 22 and Postgres 16, run `npm ci && npm ru
 
 **Do not switch to production mode, connect real SMTP or load real residents until the project owner authorizes it.**
 
+## Design, mobile and PWA
+
+- **Mobile-first design**
+  - Self-hosted Heebo font (OFL licence in `public/fonts/`).
+  - Light and dark mode, following the device setting.
+  - A slide-in menu plus a bottom tab bar on phones and tablets, and a fixed sidebar from 1024px up.
+  - Space reserved for the phone's notch and home bar.
+  - Inputs at 16px so iPhones don't zoom in, and buttons that lock while saving so nothing is submitted twice.
+- **Tables become labelled cards** whenever their container is narrower than 860px, using a CSS container query with a viewport fallback. In `table()`, mark a column `'opt'` to hide it in card view.
+- **Layout check:** `node scripts/check-responsive.cjs <baseUrl> <adminEmail> <password> [screenshotDir]` visits every admin page at 320px, iPhone 13, tablet and desktop. It fails if anything scrolls sideways. It needs Playwright (`npm i -D playwright`).
+- **PWA**
+  - `/manifest.webmanifest` declares RTL Hebrew, standalone display, shortcuts, and normal, maskable and Apple icons (`public/icons/`).
+  - `/sw.js` is the service worker.
+  - The sidebar shows an "התקנת האפליקציה" (install app) button when the browser offers installation.
+- **The service worker caches only public design files** (CSS, JS, fonts, icons). Pages, receipts, files and exports always come from the network and are never stored on the device, because residents use shared computers. When offline, `public/offline.html` is shown.
+- Logout also clears the site's storage (`Clear-Site-Data`), which removes the worker. It registers again on the next visit.
+- Installing requires HTTPS; the sslip.io and nginx setup provides it.
+
 ## How the important rules are implemented
 
 - **Ledger (`src/services/ledger.ts`)**

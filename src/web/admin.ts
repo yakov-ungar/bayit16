@@ -8,11 +8,11 @@ import {
   apartmentStatus, openCharges, suggestAllocation, recordPayment, cancelPayment, allocate, reverseAllocation, applyCredit,
   createCharge, voidCharge, createDebtPlan, cancelDebtPlan, setTerms, KIND_LABEL, METHOD_LABEL, SOURCE_LABEL, paymentUnallocated, Method,
 } from '../services/ledger.js';
-import { monthSummary } from '../services/reports.js';
+import { monthSummary, monthlySeries } from '../services/reports.js';
 import { createApartment, updateApartment, archiveApartment, addResident, updateResident } from '../services/apartments.js';
 import { addAlias, removeAlias } from '../services/imports.js';
 import { createAssessment } from '../services/billing.js';
-import { page, html, raw, csrf, money, table, field, tag, options, empty, Raw } from './html.js';
+import { page, html, raw, csrf, money, table, field, tag, options, empty, Raw, icon, kpi, actionsMenu, sectionNav } from './html.js';
 import { action, setFlash, SESSION_COOKIE, cookieOpts } from './app.js';
 import { requireAdmin, actorOf, intParam } from './guards.js';
 import { planBlock } from './resident.js';
@@ -70,24 +70,35 @@ export function adminRoutes(app: Express) {
       const tickets = (await one(pool, `SELECT count(*)::int n FROM tickets WHERE status IN ('new','in_progress')`))!.n;
       const staged = (await one(pool, `SELECT count(*)::int n FROM import_rows WHERE status IN ('staged','deferred')`))!.n;
       const failedMail = (await one(pool, `SELECT count(*)::int n FROM email_outbox WHERE status='failed'`))!.n;
+      const series = await monthlySeries(pool, month, 6);
+      const maxV = Math.max(1, ...series.flatMap((m) => [m.gross, m.expenses]));
+      const h = (v: number) => `${Math.max(1, Math.round((v / maxV) * 100))}%`;
       res.send(page(req, 'סקירה כללית', html`
         <div class="heading"><div><h1>סקירה כללית</h1><p>${monthLabel(month)} · נתונים נכון ל-${fmtDate(s.asOf)}</p></div>
-        <form method="get" class="actions"><label class="field">חודש<select name="month">${options(months.map((m) => [m.slice(0, 7), monthLabel(m)]), month.slice(0, 7))}</select></label><button>הצגה</button></form></div>
+        <form method="get" class="actions"><select name="month" aria-label="חודש">${options(months.map((m) => [m.slice(0, 7), monthLabel(m)]), month.slice(0, 7))}</select><button>הצגה</button></form></div>
         <div class="kpis">
-          <div class="card metric featured"><span>נגבה בחודש (ברוטו)</span><strong>${money(s.gross)}</strong><span>${s.paymentsCount} תשלומים · ${s.bySource.map((b: any) => `${SOURCE_LABEL[b.source as keyof typeof SOURCE_LABEL]} ${(b.s / 100).toLocaleString('en-US')}₪`).join(' · ')}</span></div>
-          <div class="card metric"><span>הוצאות בחודש</span><strong>${money(s.expenses)}</strong><span><a href="/admin/expenses?from=${s.from}&to=${s.to}">פירוט</a></span></div>
-          <div class="card metric"><span>יתרה בפיגור</span><strong>${money(s.overdueTotal)}</strong><span>${s.overdueCount} דירות בפיגור</span></div>
-          <div class="card metric"><span>דירות מעודכנות</span><strong>${s.currentCount}</strong><span>מתוכן ${s.planCurrent} עומדות בהסדר</span></div>
+          ${kpi('נגבה בחודש (ברוטו)', money(s.gross), `${s.paymentsCount} תשלומים${s.bySource.length ? ' · ' : ''}${s.bySource.map((b: any) => `${SOURCE_LABEL[b.source as keyof typeof SOURCE_LABEL]} ${(b.s / 100).toLocaleString('en-US')}₪`).join(' · ')}`, { icon: 'coins', tone: 'featured' })}
+          ${kpi('הוצאות בחודש', money(s.expenses), html`<a href="/admin/expenses?from=${s.from}&to=${s.to}">לפירוט ההוצאות</a>`, { icon: 'wallet', tone: 'warn' })}
+          ${kpi('יתרה בפיגור', money(s.overdueTotal), `${s.overdueCount} דירות בפיגור`, { icon: 'alert', tone: s.overdueTotal ? 'bad' : 'good' })}
+          ${kpi('דירות מעודכנות', String(s.currentCount), `מתוכן ${s.planCurrent} עומדות בהסדר`, { icon: 'check', tone: 'good' })}
         </div>
-        ${(tickets || staged || failedMail) ? html`<div class="card"><h2>משימות פתוחות</h2><ul>
-          ${staged ? html`<li><a href="/admin/imports">${staged} שורות דוח ממתינות לבדיקה</a></li>` : ''}
-          ${tickets ? html`<li><a href="/admin/tickets">${tickets} פניות פתוחות</a></li>` : ''}
-          ${failedMail ? html`<li><a href="/admin/reminders">${failedMail} הודעות דוא״ל נכשלו</a></li>` : ''}</ul></div>` : ''}
-        <div class="card"><h2>מצב הדירות</h2>${table(['דירה', 'משפחה', 'גבייה', 'דמי ועד החודש', ['שולם בחודש', 'num'], ['חיובים מיוחדים פתוחים', 'num'], ['יתרת הסדר', 'num'], ['בפיגור', 'num'], ['זכות', 'num'], 'מצב'],
+        <div class="grid2">
+          <div class="card"><h2>${icon('chart')} גבייה מול הוצאות · 6 חודשים</h2>
+            <div class="chart" style="--n:${series.length}" role="img" aria-label="גרף גבייה והוצאות לפי חודש">${series.map((m) => html`<div class="col"><i style="height:${h(m.gross)}" title="נגבה ${(m.gross / 100).toLocaleString('en-US')}₪"></i><i class="exp" style="height:${h(m.expenses)}" title="הוצאות ${(m.expenses / 100).toLocaleString('en-US')}₪"></i></div>`)}</div>
+            <div class="chart-labels" style="--n:${series.length}">${series.map((m) => html`<span>${monthLabel(m.month).split(' ')[0]}</span>`)}</div>
+            <div class="legend"><span>נגבה (ברוטו)</span><span class="exp">הוצאות</span></div>
+            <table class="sr-only"><caption>גבייה והוצאות</caption>${series.map((m) => html`<tr><th>${monthLabel(m.month)}</th><td>${(m.gross / 100).toFixed(2)}</td><td>${(m.expenses / 100).toFixed(2)}</td></tr>`)}</table></div>
+          <div class="card"><h2>${icon('bell')} משימות פתוחות</h2>${(tickets || staged || failedMail) ? html`<div class="tasklist">
+            ${staged ? html`<a class="task" href="/admin/imports">${icon('import')}<span><b>${staged} שורות דוח</b> ממתינות לבדיקה</span></a>` : ''}
+            ${tickets ? html`<a class="task" href="/admin/tickets">${icon('message')}<span><b>${tickets} פניות</b> פתוחות</span></a>` : ''}
+            ${failedMail ? html`<a class="task" href="/admin/reminders">${icon('alert')}<span><b>${failedMail} הודעות דוא״ל</b> נכשלו</span></a>` : ''}</div>` : empty('אין משימות פתוחות – הכל מטופל', 'check')}
+            <div class="actions quick"><a class="btn" href="/admin/apartments">${icon('building')}<span>דירות</span></a><a class="btn" href="/admin/imports">${icon('import')}<span>ייבוא דוח</span></a><a class="btn" href="/admin/expenses">${icon('plus')}<span>הוצאה</span></a></div></div>
+        </div>
+        <div class="card"><div class="heading compact"><h2>מצב הדירות</h2><label class="search">${icon('search')}<input type="search" data-filter="#apt-status" placeholder="חיפוש דירה או משפחה" aria-label="חיפוש דירה"></label></div><div id="apt-status">${table(['דירה', 'משפחה', ['גבייה', 'opt'], 'דמי ועד החודש', ['שולם בחודש', 'num opt'], ['חיובים מיוחדים פתוחים', 'num opt'], ['יתרת הסדר', 'num opt'], ['בפיגור', 'num'], ['זכות', 'num opt'], 'מצב'],
           s.apartments.map((a: any) => html`<tr><td><a href="/admin/apartments/${a.id}">${a.number}</a></td><td>${a.family_name}</td><td>${a.mode === 'automatic' ? 'אוטומטית' : 'ידנית'}</td>
           <td>${a.status.currentMonthDues ? (a.status.currentMonthDues.open === 0 ? tag('שולם', 'green') : money(a.status.currentMonthDues.open)) : '—'}</td>
           <td class="num">${money(a.paidMonth)}</td><td class="num">${money(a.special)}</td><td class="num">${a.status.plan ? money(a.status.plan.remainingPrincipal) : '—'}</td>
-          <td class="num">${money(a.status.overdue)}</td><td class="num">${money(a.status.credit)}</td><td>${statusTag(a.status)}</td></tr>`), 'עדיין לא הוגדרו דירות')}</div>`));
+          <td class="num">${money(a.status.overdue)}</td><td class="num">${money(a.status.credit)}</td><td>${statusTag(a.status)}</td></tr>`), 'עדיין לא הוגדרו דירות')}</div></div>`));
     } catch (e) { next(e); }
   });
 
@@ -98,9 +109,11 @@ export function adminRoutes(app: Express) {
       const apts = await q(pool, `SELECT a.*, (SELECT count(*)::int FROM residents r WHERE r.apartment_id=a.id AND (r.occupancy_end IS NULL OR r.occupancy_end >= $1)) AS residents
           FROM apartments a WHERE ${showArchived ? 'a.archived_at IS NOT NULL' : 'a.archived_at IS NULL'} ORDER BY length(a.number), a.number`, [today()]);
       const b = await one(pool, 'SELECT * FROM building WHERE id=1');
-      res.send(page(req, 'דירות ודיירים', html`<div class="heading"><div><h1>דירות ודיירים</h1><p>${apts.length} דירות ${showArchived ? 'בארכיון' : 'פעילות'} · <a href="?archived=${showArchived ? '0' : '1'}">${showArchived ? 'לדירות פעילות' : 'לארכיון'}</a></p></div></div>
-        ${table(['דירה', 'קומה', 'משפחה', 'דיירים פעילים', 'הערות'], apts.map((a) => html`<tr><td><a href="/admin/apartments/${a.id}">${a.number}</a></td><td>${a.floor || ''}</td><td>${a.family_name}</td><td>${a.residents}</td><td>${a.notes || ''}</td></tr>`), 'אין דירות')}
-        <details class="card" ${apts.length ? '' : raw('open')}><summary>הוספת דירה</summary><form method="post" action="/admin/apartments" class="stack">${csrf(req)}<div class="fields">
+      res.send(page(req, 'דירות ודיירים', html`<div class="heading"><div><h1>דירות ודיירים</h1><p>${apts.length} דירות ${showArchived ? 'בארכיון' : 'פעילות'} · <a href="?archived=${showArchived ? '0' : '1'}">${showArchived ? 'לדירות פעילות' : 'לארכיון'}</a></p></div>
+          <div class="actions"><a class="btn primary" href="#add-apt">${icon('plus')}<span>הוספת דירה</span></a></div></div>
+        <div class="card"><div class="heading compact"><label class="search">${icon('search')}<input type="search" data-filter="#apt-list" placeholder="חיפוש לפי מספר, משפחה או הערה" aria-label="חיפוש דירה"></label></div>
+        <div id="apt-list">${table(['דירה', 'קומה', 'משפחה', 'דיירים פעילים', 'הערות', ''], apts.map((a) => html`<tr><td><a href="/admin/apartments/${a.id}"><b>${a.number}</b></a></td><td>${a.floor || ''}</td><td>${a.family_name}</td><td>${a.residents}</td><td>${a.notes || ''}</td><td><a class="btn small" href="/admin/apartments/${a.id}">לכרטיס הדירה</a></td></tr>`), 'אין דירות')}</div></div>
+        <details class="card" id="add-apt" ${apts.length ? '' : raw('open')}><summary>${icon('plus')} הוספת דירה</summary><form method="post" action="/admin/apartments" class="stack">${csrf(req)}<div class="fields">
           ${field('מספר דירה', html`<input name="number" required maxlength="6">`)}${field('קומה', html`<input name="floor" maxlength="6">`)}${field('שם משפחה לתצוגה', html`<input name="familyName" required maxlength="60">`)}
           ${field('חודש תחילת חיוב', html`<input type="month" name="billingStart" required value="${today().slice(0, 7)}">`)}
           ${field('דמי ועד חודשיים (₪)', html`<input name="fee" inputmode="decimal" value="${toInput(b.default_fee)}">`)}${field('יום תשלום בחודש', html`<input type="number" min="1" max="28" name="dueDay" value="${b.default_due_day}">`)}
@@ -137,24 +150,25 @@ export function adminRoutes(app: Express) {
       const t0 = terms[0];
       res.send(page(req, `דירה ${a.number}`, html`
         <div class="heading"><div><h1>דירה ${a.number} · משפחת ${a.family_name} ${a.archived_at ? tag('בארכיון', 'gray') : ''}</h1><p>${statusTag(st)} · גבייה ${t0?.collection_mode === 'automatic' ? 'אוטומטית' : 'ידנית'} · ${t0 ? html`${money(t0.monthly_fee)} ב-${t0.due_day} לחודש` : ''}</p></div>
-          <div class="actions"><a class="btn primary" href="/admin/apartments/${id}/pay">רישום תשלום</a><a class="btn" href="#plan">הסדר חוב</a></div></div>
+          <div class="actions"><a class="btn primary" href="/admin/apartments/${id}/pay">${icon('coins')}<span>רישום תשלום</span></a><a class="btn" href="#plan">${icon('calendar')}<span>הסדר חוב</span></a></div></div>
         <div class="kpis">
-          <div class="card metric featured"><span>יתרה בפיגור</span><strong>${money(st.overdue)}</strong><span>כולל תשלומי הסדר שמועדם עבר</span></div>
-          <div class="card metric"><span>לתשלום היום</span><strong>${money(st.dueToday)}</strong></div>
-          <div class="card metric"><span>חיובים עתידיים / הסדר עתידי</span><strong>${money(st.upcoming + st.planFuture)}</strong><span>לא נחשבים פיגור</span></div>
-          <div class="card metric"><span>זכות לא משויכת</span><strong>${money(st.credit)}</strong>${st.credit > 0 ? html`<form method="post" action="/admin/apartments/${id}/apply-credit" class="inline">${csrf(req)}<button class="link">קיזוז מחיובים פתוחים שמועדם הגיע</button></form>` : ''}</div>
+          ${kpi('יתרה בפיגור', money(st.overdue), 'כולל תשלומי הסדר שמועדם עבר', { icon: 'alert', tone: 'featured' })}
+          ${kpi('לתשלום היום', money(st.dueToday), undefined, { icon: 'calendar', tone: st.dueToday ? 'warn' : 'good' })}
+          ${kpi('עתידי (לא בפיגור)', money(st.upcoming + st.planFuture), 'חיובים והסדר שמועדם טרם הגיע', { icon: 'history' })}
+          ${kpi('זכות לא משויכת', money(st.credit), st.credit > 0 ? html`<form method="post" action="/admin/apartments/${id}/apply-credit" class="inline">${csrf(req)}<button class="link">קיזוז מחיובים שמועדם הגיע</button></form>` : 'אין זכות פתוחה', { icon: 'wallet', tone: 'good' })}
         </div>
+        ${sectionNav([['#charges', 'חיובים'], ['#payments', 'תשלומים'], ['#plan', 'הסדר חוב'], ['#residents', 'דיירים'], ['#terms', 'תנאים ושמות משלם'], ['#log', 'יומן']])}
         ${planBlock(st.plan)}
-        <div class="card"><h2>חיובים</h2>${table(['#', 'תיאור', 'סוג', 'מועד', ['סכום', 'num'], ['פתוח', 'num'], 'מצב', ''], charges.map((c) => html`<tr>
+        <div class="card" id="charges"><h2>חיובים</h2>${table([['#', 'opt'], 'תיאור', ['סוג', 'opt'], 'מועד', ['סכום', 'num'], ['פתוח', 'num'], 'מצב', ''], charges.map((c) => html`<tr>
           <td>${c.id}</td><td>${c.description}${c.notes ? html`<br><small class="muted">${c.notes}</small>` : ''}</td><td>${KIND_LABEL[c.kind]}</td><td>${fmtDate(c.due_date)}</td><td class="num">${money(c.amount)}</td><td class="num">${c.voided_at ? '—' : money(c.open)}</td>
           <td>${c.voided_at ? tag(`בוטל: ${c.void_reason}`, 'gray') : c.open === 0 ? tag('שולם', 'green') : c.plan_id ? tag('בהסדר', 'violet') : c.due_date < today() ? tag('בפיגור', 'red') : c.due_date === today() ? tag('היום', 'amber') : tag('עתידי', 'gray')}</td>
-          <td>${!c.voided_at && c.open === c.amount && !c.plan_id ? html`<form method="post" action="/admin/charges/${c.id}/void" class="inline" data-confirm="לבטל את החיוב? הוא יישאר בהיסטוריה כמבוטל.">${csrf(req)}<input name="reason" required placeholder="סיבת ביטול" maxlength="120"> <button class="danger">ביטול חיוב</button></form>` : ''}</td></tr>`), 'אין חיובים')}
+          <td>${!c.voided_at && c.open === c.amount && !c.plan_id ? actionsMenu(html`<form method="post" action="/admin/charges/${c.id}/void" data-confirm="לבטל את החיוב? הוא יישאר בהיסטוריה כמבוטל.">${csrf(req)}<label class="field"><span class="label">סיבת ביטול</span><input name="reason" required maxlength="120"></label><button class="danger">ביטול החיוב</button></form>`) : ''}</td></tr>`), 'אין חיובים')}
           <details><summary>הוספת חיוב ליתרת פתיחה / חיוב אחר</summary><form method="post" action="/admin/apartments/${id}/charges" class="stack">${csrf(req)}<div class="fields">
             ${field('סוג', html`<select name="kind">${options([['opening', 'יתרת פתיחה (חוב היסטורי)'], ['other', 'חיוב אחר']])}</select>`)}${field('תיאור', html`<input name="description" required maxlength="120" value="חוב קודם (יתרת פתיחה)">`)}
             ${field('סכום (₪)', html`<input name="amount" required inputmode="decimal">`)}${field('מועד תשלום', html`<input type="date" name="dueDate" required value="${today()}">`)}</div>
             ${field('תיעוד / מקור הנתון', html`<input name="notes" maxlength="300" placeholder="לדוגמה: לפי דף חשבון הוועד הקודם מיום ...">`, 'חובה ליתרת פתיחה – כדי שיהיה ברור מאין הגיע החוב')}<div class="actions"><button class="primary">הוספה</button></div></form></details></div>
 
-        <div class="card"><h2>תשלומים</h2>${table(['#', 'תאריך', ['סכום', 'num'], 'מקור / אמצעי', 'שיוך', 'קבלה', ''], pays.map((p) => {
+        <div class="card" id="payments"><h2>תשלומים</h2>${table([['#', 'opt'], 'תאריך', ['סכום', 'num'], 'מקור / אמצעי', 'שיוך', 'קבלה', ''], pays.map((p) => {
           const pa = allocs.filter((x) => x.payment_id === p.id);
           return html`<tr><td>${p.id}</td><td>${fmtDate(p.payment_date)}<br><small class="muted">נרשם ${fmtDate(p.posted_on)}</small></td><td class="num">${money(p.amount)}</td>
           <td>${SOURCE_LABEL[p.source as keyof typeof SOURCE_LABEL]} · ${METHOD_LABEL[p.method as keyof typeof METHOD_LABEL]}${p.payer_name ? html`<br><small>${p.payer_name}</small>` : ''}${p.import_batch ? html`<br><a href="/admin/imports/${p.import_batch}">מאושר מדוח #${p.import_batch}</a>` : ''}${p.replaces_payment_id ? html`<br><small>מחליף תשלום #${p.replaces_payment_id}</small>` : ''}
@@ -162,12 +176,12 @@ export function adminRoutes(app: Express) {
           <td><ul class="evidence">${pa.map((x) => html`<li>${x.description}: ${money(x.amount)}${x.reversed_at ? html` ${tag('בוטל', 'gray')} <small>${x.reverse_reason}</small>` : html` <form method="post" action="/admin/allocations/${x.id}/reverse" class="inline" data-confirm="לבטל את השיוך? הסכום יחזור להיות זכות.">${csrf(req)}<input type="hidden" name="reason" value="תיקון שיוך"><button class="link">ביטול שיוך</button></form>`}${x.note ? html` <small>(${x.note})</small>` : ''}</li>`)}
             ${p.status === 'active' && p.free > 0 ? html`<li>${tag(`זכות ${(p.free / 100).toFixed(2)}₪`, 'violet')}${openList.length ? html` <form method="post" action="/admin/payments/${p.id}/allocate" class="inline">${csrf(req)}<select name="chargeId">${options(openList.map((c) => [String(c.id), `${c.description} (${(c.open / 100).toFixed(2)}₪)`]))}</select> <input name="amount" size="6" inputmode="decimal" value="${toInput(Math.min(p.free, openList[0].open))}"> <button>שיוך</button></form>` : ''}</li>` : ''}</ul></td>
           <td>${p.receipt_id ? html`<a href="/receipts/${p.receipt_id}.pdf" target="_blank" rel="noopener">${p.receipt_number}</a>${p.receipt_canceled ? html` ${tag('מבוטלת', 'red')}` : ''}` : ''}</td>
-          <td>${p.status === 'active' ? html`<form method="post" action="/admin/payments/${p.id}/cancel" class="stack" data-confirm="לסמן שהתשלום לא התקבל? השיוכים יבוטלו, הקבלה תסומן כמבוטלת, והחיובים יחזרו להיות פתוחים.">${csrf(req)}<input name="reason" required maxlength="160" placeholder="סיבה (חובה)"><button class="danger">לא שולם</button></form>`
-            : html`<a class="btn" href="/admin/apartments/${id}/pay?replaces=${p.id}&amount=${toInput(p.amount)}">רישום תשלום חלופי</a>`}</td></tr>`;
+          <td>${p.status === 'active' ? actionsMenu(html`<form method="post" action="/admin/payments/${p.id}/cancel" data-confirm="לסמן שהתשלום לא התקבל? השיוכים יבוטלו, הקבלה תסומן כמבוטלת, והחיובים יחזרו להיות פתוחים.">${csrf(req)}<p>הכסף לא הגיע? השיוכים יבוטלו והקבלה תסומן כמבוטלת (ולא תימחק).</p><label class="field"><span class="label">סיבה (חובה)</span><input name="reason" required maxlength="160"></label><button class="danger">סימון "לא שולם"</button></form>`)
+            : html`<a class="btn small" href="/admin/apartments/${id}/pay?replaces=${p.id}&amount=${toInput(p.amount)}">רישום תשלום חלופי</a>`}</td></tr>`;
         }), 'עדיין לא נרשמו תשלומים')}</div>
 
-        <div class="card" id="plan"><h2>הסדרי חוב</h2>${plans.length ? table(['#', 'הסדר', 'נוצר', ['קרן', 'num'], ['תשלום', 'num'], 'גבייה', 'מצב', ''], plans.map((p) => html`<tr><td>${p.id}</td><td>${p.title}</td><td>${fmtDate(p.created_on)}</td><td class="num">${money(p.original_principal)}</td><td class="num">${money(p.installment_amount)} × ${p.installments_count}</td><td>${p.collection_mode === 'automatic' ? 'אוטומטית' : 'ידנית'}</td>
-          <td>${p.canceled_at ? tag(`בוטל: ${p.cancel_reason}`, 'gray') : tag('פעיל', 'green')}</td><td>${!p.canceled_at ? html`<form method="post" action="/admin/plans/${p.id}/cancel" class="inline" data-confirm="לבטל את ההסדר? החיובים יחזרו להיחשב לפי מועדם המקורי.">${csrf(req)}<input name="reason" required placeholder="סיבה"> <button class="danger">ביטול</button></form>` : ''}</td></tr>`)) : ''}
+        <div class="card" id="plan"><h2>הסדרי חוב</h2>${plans.length ? table([['#', 'opt'], 'הסדר', ['נוצר', 'opt'], ['קרן', 'num'], ['תשלום', 'num'], 'גבייה', 'מצב', ''], plans.map((p) => html`<tr><td>${p.id}</td><td>${p.title}</td><td>${fmtDate(p.created_on)}</td><td class="num">${money(p.original_principal)}</td><td class="num">${money(p.installment_amount)} × ${p.installments_count}</td><td>${p.collection_mode === 'automatic' ? 'אוטומטית' : 'ידנית'}</td>
+          <td>${p.canceled_at ? tag(`בוטל: ${p.cancel_reason}`, 'gray') : tag('פעיל', 'green')}</td><td>${!p.canceled_at ? actionsMenu(html`<form method="post" action="/admin/plans/${p.id}/cancel" data-confirm="לבטל את ההסדר? החיובים יחזרו להיחשב לפי מועדם המקורי.">${csrf(req)}<label class="field"><span class="label">סיבה</span><input name="reason" required></label><button class="danger">ביטול ההסדר</button></form>`) : ''}</td></tr>`)) : ''}
           ${openList.filter((c) => !c.plan_id).length ? html`<details ${plans.length ? '' : raw('open')}><summary>יצירת הסדר חוב לחיובים קיימים</summary><form method="post" action="/admin/apartments/${id}/plans" class="stack">${csrf(req)}
             <p>ההסדר פורס מחדש חוב שכבר רשום – הקרן אינה נרשמת פעמיים. לחוב היסטורי שאינו רשום יש להוסיף קודם "יתרת פתיחה".</p>
             <fieldset style="border:0;padding:0"><legend>חיובים בהסדר</legend>${openList.filter((c) => !c.plan_id && c.kind !== 'dues' || (c.kind === 'dues' && c.due_date < today() && !c.plan_id)).map((c) => html`<label class="check"><input type="checkbox" name="chargeIds" value="${c.id}" ${c.kind === 'opening' ? raw('checked') : ''}> ${c.description} · ${money(c.open)} · ${fmtDate(c.due_date)}</label>`)}</fieldset>
@@ -176,11 +190,11 @@ export function adminRoutes(app: Express) {
             ${field('הערות', html`<input name="notes" maxlength="200">`)}<div class="actions"><button class="primary">יצירת הסדר</button></div></form></details>` : (!plans.length ? empty('אין חיובים פתוחים להסדר') : '')}</div>
 
         <div class="grid2">
-          <div class="card"><h2>דיירים</h2>${residents.map((r) => html`<details class="card"><summary>${r.full_name} ${r.occupancy_end && r.occupancy_end < today() ? tag('עזב/ה', 'gray') : tag('פעיל/ה', 'green')} ${!r.email ? tag('אין דוא״ל', 'amber') : ''}</summary>
+          <div class="card" id="residents"><h2>דיירים</h2>${residents.map((r) => html`<details class="card sub"><summary>${r.full_name} ${r.occupancy_end && r.occupancy_end < today() ? tag('עזב/ה', 'gray') : tag('פעיל/ה', 'green')} ${!r.email ? tag('אין דוא״ל', 'amber') : ''}</summary>
             ${residentForm(req, `/admin/residents/${r.id}`, r)}</details>`)}
             ${residents.length ? '' : empty('אין דיירים רשומים')}
             <details><summary>הוספת דייר</summary>${residentForm(req, `/admin/apartments/${id}/residents`, null)}</details></div>
-          <div class="card"><h2>תנאי חיוב</h2>${table(['מחודש', ['דמי ועד', 'num'], 'יום תשלום', 'גבייה'], terms.map((t) => html`<tr><td>${monthLabel(t.effective_month)}</td><td class="num">${money(t.monthly_fee)}</td><td>${t.due_day}</td><td>${t.collection_mode === 'automatic' ? 'אוטומטית' : 'ידנית'}</td></tr>`))}
+          <div class="card" id="terms"><h2>תנאי חיוב</h2>${table(['מחודש', ['דמי ועד', 'num'], 'יום תשלום', 'גבייה'], terms.map((t) => html`<tr><td>${monthLabel(t.effective_month)}</td><td class="num">${money(t.monthly_fee)}</td><td>${t.due_day}</td><td>${t.collection_mode === 'automatic' ? 'אוטומטית' : 'ידנית'}</td></tr>`))}
             <details><summary>שינוי תנאים מחודש מסוים</summary><form method="post" action="/admin/apartments/${id}/terms" class="stack">${csrf(req)}<div class="fields">
               ${field('החל מחודש', html`<input type="month" name="month" required value="${addMonths(monthStart(today()), 1).slice(0, 7)}">`)}${field('דמי ועד (₪)', html`<input name="fee" required inputmode="decimal" value="${t0 ? toInput(t0.monthly_fee) : ''}">`)}
               ${field('יום תשלום', html`<input type="number" name="dueDay" min="1" max="28" required value="${t0?.due_day ?? 10}">`)}${field('גבייה', html`<select name="mode">${options([['manual', 'ידנית'], ['automatic', 'אוטומטית']], t0?.collection_mode)}</select>`)}</div>
@@ -190,7 +204,7 @@ export function adminRoutes(app: Express) {
             <form method="post" action="/admin/apartments/${id}/aliases" class="actions">${csrf(req)}<input name="alias" required placeholder="שם כפי שמופיע בדוח" maxlength="80"><input name="note" placeholder="הערה" maxlength="80"><button>הוספה</button></form>
             <h3 style="margin-top:1rem">פרטי הדירה</h3><form method="post" action="/admin/apartments/${id}" class="stack">${csrf(req)}<div class="fields">${field('מספר', html`<input name="number" required value="${a.number}">`)}${field('קומה', html`<input name="floor" value="${a.floor || ''}">`)}${field('משפחה', html`<input name="familyName" required value="${a.family_name}">`)}</div>${field('הערות', html`<input name="notes" value="${a.notes || ''}">`)}<button>שמירה</button></form>
             ${!a.archived_at ? html`<form method="post" action="/admin/apartments/${id}/archive" class="actions" style="margin-top:.8rem" data-confirm="להעביר את הדירה לארכיון? החיוב החודשי והכניסה לדיירים ייפסקו. ההיסטוריה נשמרת.">${csrf(req)}<input name="reason" required placeholder="סיבה" maxlength="120"><button class="danger">העברה לארכיון</button></form>` : ''}</div></div>
-        <details class="card"><summary>יומן פעולות לדירה</summary>${table(['מתי', 'פעולה', 'מי', 'פרטים'], log.map((l) => html`<tr><td>${fmtDateTime(l.at)}</td><td>${l.action}</td><td>${l.actor_type}${l.actor_id ? ` #${l.actor_id}` : ''}</td><td><small>${JSON.stringify(l.details).slice(0, 200)}</small></td></tr>`))}</details>`));
+        <details class="card" id="log"><summary>יומן פעולות לדירה</summary>${table(['מתי', 'פעולה', 'מי', 'פרטים'], log.map((l) => html`<tr><td>${fmtDateTime(l.at)}</td><td>${l.action}</td><td>${l.actor_type}${l.actor_id ? ` #${l.actor_id}` : ''}</td><td><small>${JSON.stringify(l.details).slice(0, 200)}</small></td></tr>`))}</details>`));
     } catch (e) { next(e); }
   });
 

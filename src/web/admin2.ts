@@ -14,7 +14,7 @@ import { createPoll, updatePoll, setPollStatus, pollResults, respondTicket, save
 import { buildWorkbook } from '../services/reports.js';
 import { setTerms } from '../services/ledger.js';
 import { loadFile } from '../services/files.js';
-import { page, html, raw, csrf, money, table, field, tag, options, empty, Raw } from './html.js';
+import { page, html, raw, csrf, money, table, field, tag, options, empty, Raw, kpi, icon } from './html.js';
 import { action, setFlash, upload, requireCsrf } from './app.js';
 import { actorOf, intParam } from './guards.js';
 import { ticketStatus } from './resident.js';
@@ -81,14 +81,14 @@ export function adminRoutes2(app: Express) {
         ${b.status === 'error' ? html`<div class="flash err">${b.error}</div>` : ''}
         ${(b.discrepancies || []).length ? html`<div class="card"><h2>בדיקות ופערים</h2><ul>${b.discrepancies.map((d: any) => html`<li>${sevTag(d.severity)} ${d.message}</li>`)}</ul></div>` : ''}
         ${b.status !== 'error' ? html`<div class="kpis">
-          <div class="card metric featured"><span>סה״כ נגבה (ברוטו)</span><strong>${money(s.grossPrinted)}</strong><span>${s.candidates} גביות בדוח · הו״ק ${money(s.bank?.printedSubtotal)} · אשראי ${money(s.credit?.printedSubtotal)}</span></div>
-          <div class="card metric"><span>זיכוי נטו מתשלומט</span><strong>${s.settlement ? money(s.settlement.netPrinted ?? s.settlement.netComputed) : '—'}</strong><span>${s.settlement ? html`ברוטו ${money(s.settlement.gross)} · ניכויים ${money(s.settlement.deductions)} · חישוב ${s.settlement.netComputed === s.settlement.netPrinted ? '✓ תואם' : '✗ לא תואם'}` : 'אין סעיף זיכוי'}</span></div>
-          <div class="card metric"><span>טיפול בשורות</span><strong>${c.total - c.unresolved}/${c.total}</strong><span>${c.linked} קושרו · ${c.posted} נרשמו · ${c.reversed} החזרות · ${c.skipped} דולגו · ${c.unresolved} פתוחות</span></div>
-          <div class="card metric"><span>עמלות בשורות האשראי</span><strong>${money(s.cardFeesInfo)}</strong><span>לידיעה בלבד – לא מקטין את זיכוי הדייר ולא נספר פעמיים</span></div></div>` : ''}
+          ${kpi('סה״כ נגבה (ברוטו)', money(s.grossPrinted), html`${s.candidates} גביות · הו״ק ${money(s.bank?.printedSubtotal)} · אשראי ${money(s.credit?.printedSubtotal)}`, { icon: 'coins', tone: 'featured' })}
+          ${kpi('זיכוי נטו מתשלומט', s.settlement ? money(s.settlement.netPrinted ?? s.settlement.netComputed) : '—', s.settlement ? html`ברוטו ${money(s.settlement.gross)} · ניכויים ${money(s.settlement.deductions)} · ${s.settlement.netComputed === s.settlement.netPrinted ? '✓ החישוב תואם' : '✗ החישוב לא תואם'}` : 'אין סעיף זיכוי', { icon: 'wallet', tone: s.settlement && s.settlement.netComputed !== s.settlement.netPrinted ? 'bad' : 'good' })}
+          ${kpi('שורות שטופלו', `${c.total - c.unresolved}/${c.total}`, `${c.linked} קושרו · ${c.posted} נרשמו · ${c.reversed} החזרות · ${c.skipped} דולגו`, { icon: 'check', tone: c.unresolved ? 'warn' : 'good' })}
+          ${kpi('עמלות בשורות האשראי', money(s.cardFeesInfo), 'לידיעה בלבד – לא מקטין את זיכוי הדייר', { icon: 'receipt' })}</div>` : ''}
         ${settle.length ? html`<details class="card"><summary>התאמת זיכוי (${settle.length} שורות)</summary>${table(['תאריך', 'תיאור', 'סוג', ['סכום מקורי', 'num'], 'מטבע', ['בש״ח', 'num']], settle.map((l) => html`<tr><td>${fmtDate(l.line_date)}</td><td>${l.description}</td><td>${l.kind === 'gross' ? 'ברוטו' : l.kind === 'deduction' ? 'ניכוי' : 'אחר'}</td><td class="num">${l.amount.toFixed(2)}</td><td>${l.currency}</td><td class="num">${money(l.amount_ils)}</td></tr>`))}
           <p class="muted">סכום בדולר מוצג לצד השווי בשקלים; רק השווי בשקלים נכנס לחישוב, כך שאין ספירה כפולה.</p></details>` : ''}
         <nav class="filters" aria-label="סינון שורות">${F.map(([k, l]) => html`<a href="?f=${k}" class="${k === f ? 'active' : ''}">${l} (${filterRows(all, k).length})</a>`)}</nav>
-        ${table(['שורה', 'סעיף', 'משלם', 'תאריך', ['סכום', 'num'], 'מצב', 'הצעה וראיות', ''], rows.map((r) => html`<tr>
+        ${table([['שורה', 'opt'], 'סעיף', 'משלם', 'תאריך', ['סכום', 'num'], 'מצב', 'הצעה וראיות', ''], rows.map((r) => html`<tr>
           <td><small>${r.row_key}</small></td><td>${r.section === 'bank' ? 'הו״ק' : 'אשראי'}${r.account_masked ? html`<br><small dir="ltr">${r.account_masked}</small>` : ''}</td>
           <td>${r.payer_name}${r.apt_number ? html`<br>${tag(`דירה ${r.apt_number}`, r.match_kind === 'clear' ? 'green' : 'amber')}` : r.match_kind === 'unmatched' ? html`<br>${tag('לא מזוהה', 'red')}` : html`<br>${tag('לא ודאי', 'amber')}`}</td>
           <td>${fmtDate(r.payment_date)}${r.date_inferred ? html`<br><small class="muted">תאריך קבוצתי</small>` : ''}${r.end_date ? html`<br><small class="muted">ת.סיום הו״ק ${fmtDate(r.end_date)}</small>` : ''}</td>
