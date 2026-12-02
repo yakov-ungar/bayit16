@@ -1,6 +1,6 @@
 import type { Express, Request } from 'express';
 import { pool, q, one } from '../lib/db.js';
-import { devToolsEnabled } from '../lib/config.js';
+import { config, devToolsEnabled } from '../lib/config.js';
 import { fmtDate, fmtDateTime, today, monthStart, monthEnd, isIsoDate, toJerusalem, fromJerusalem } from '../lib/clock.js';
 import { parseShekels, fmtMoneyExact } from '../lib/money.js';
 import { UserError } from '../lib/errors.js';
@@ -9,7 +9,8 @@ import { audit } from '../lib/audit.js';
 import { uploadReport, decideRow, bulkConfirmClear, batchCounts, refreshProposals, Decision } from '../services/imports.js';
 import { openCharges, apartmentStatus } from '../services/ledger.js';
 import { getReminderSettings, saveReminderSettings, renderReminder, remindableOverdue, whatsappHandoff, scheduleReminders, sendDueEmails } from '../services/reminders.js';
-import { retryNow } from '../services/mail.js';
+import { rateLimited } from '../services/auth.js';
+import { retryNow, sendTestEmail } from '../services/mail.js';
 import { createPoll, updatePoll, setPollStatus, pollResults, respondTicket, saveDocument, archiveDocument, saveContact, removeContact, saveExpense, archiveExpense, EXPENSE_CATEGORIES } from '../services/community.js';
 import { buildWorkbook } from '../services/reports.js';
 import { setTerms } from '../services/ledger.js';
@@ -451,7 +452,14 @@ export function adminRoutes2(app: Express) {
           ${field('יום תשלום בחודש', html`<select name="default_due_day">${options(Array.from({ length: 28 }, (_, i) => [String(i + 1), `${i + 1} לחודש`]), String(b.default_due_day))}</select>`)}${field('שיטת גבייה', html`<select name="default_mode">${options([['manual', 'ידנית – פתוח עד רישום'], ['automatic', 'אוטומטית (הו״ק / אשראי)']], b.default_mode)}</select>`)}</div>
           <label class="toggle-row"><span><b>להחיל את דמי הוועד ויום התשלום גם על כל הדירות הקיימות</b><small>שיטת הגבייה של כל דירה נשמרת. חיובים שכבר נוצרו אינם משתנים.</small></span><span class="switch"><input type="checkbox" name="apply_all" aria-label="להחיל על כל הדירות"><span></span></span></label>
           ${field('החל מחודש', monthSelect('apply_month', today(), { label: 'החל מחודש' }))}</div>
-        <div class="save-bar"><button class="primary big">${icon('check')}<span>שמירת הגדרות</span></button></div></form>`));
+        <div class="save-bar"><button class="primary big">${icon('check')}<span>שמירת הגדרות</span></button></div></form>
+        <div class="card" id="test-email"><h2>דוא״ל בדיקה</h2>
+          <form method="post" action="/admin/settings/test-email" class="stack">${csrf(req)}
+            ${field('כתובת דוא״ל לבדיקה', html`<input type="email" name="email" dir="ltr" maxlength="254" required>`)}
+            <div class="actions"><button class="primary">שליחת דוא״ל בדיקה</button></div>
+          </form>
+          ${config.mailMode === 'devbox' ? html`<p><a href="/admin/dev-mailbox">פתיחת תיבת הדואר המקומית</a></p>` : ''}
+        </div>`));
     } catch (e) { next(e); }
   });
   app.post('/admin/settings', action(async (req, res) => {
@@ -474,6 +482,22 @@ export function adminRoutes2(app: Express) {
     }
     setFlash(res, { ok: 'ההגדרות נשמרו' });
   }));
+
+  app.post('/admin/settings/test-email', requireCsrf, action(async (req, res) => {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+    if (email.length > 254 || !isEmail(email) || /[,;:"()\\\[\]]/.test(email)) {
+      throw new UserError('יש להזין כתובת דוא״ל אחת תקינה');
+    }
+    if (await rateLimited(`test-email:${actorOf(req).id}`, 5, 10)) {
+      throw new UserError('בוצעו יותר מדי ניסיונות שליחה. נסו שוב בעוד כמה דקות.');
+    }
+    try {
+      await sendTestEmail(email);
+    } catch {
+      throw new UserError('שליחת דוא״ל הבדיקה נכשלה. בדקו את הגדרות הדוא״ל ונסו שוב.');
+    }
+    setFlash(res, { ok: config.mailMode === 'devbox' ? 'הודעת הבדיקה נשמרה בתיבת הדואר המקומית' : 'שרת הדוא״ל קיבל את הודעת הבדיקה לשליחה' });
+  }, () => '/admin/settings#test-email'));
 
   // ------------------------------------------------------------ exports, audit, dev mailbox
   app.get('/admin/exports', (req, res) => {
