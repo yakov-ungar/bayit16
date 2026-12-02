@@ -1,7 +1,7 @@
 import type { Express, Request } from 'express';
 import { pool, q, one } from '../lib/db.js';
 import { config, devToolsEnabled } from '../lib/config.js';
-import { fmtDate, fmtDateTime, today, monthStart, monthEnd, isIsoDate, toJerusalem, fromJerusalem } from '../lib/clock.js';
+import { fmtDate, fmtDateTime, today, monthLabel, monthStart, monthEnd, isIsoDate, toJerusalem, fromJerusalem } from '../lib/clock.js';
 import { parseShekels, fmtMoneyExact } from '../lib/money.js';
 import { UserError } from '../lib/errors.js';
 import { waPhone, isEmail } from '../lib/text.js';
@@ -15,7 +15,7 @@ import { createPoll, updatePoll, setPollStatus, pollResults, respondTicket, save
 import { buildWorkbook } from '../services/reports.js';
 import { setTerms } from '../services/ledger.js';
 import { loadFile } from '../services/files.js';
-import { page, html, raw, csrf, money, table, field, tag, options, empty, Raw, kpi, icon, fileInput, notFound, backLink, actionsMenu, monthSelect } from './html.js';
+import { chargeDescription, page, html, raw, csrf, money, table, field, tag, options, empty, Raw, kpi, icon, fileInput, notFound, backLink, actionsMenu, monthSelect } from './html.js';
 import { action, setFlash, upload, requireCsrf } from './app.js';
 import { actorOf, intParam } from './guards.js';
 import { ticketStatus } from './resident.js';
@@ -41,8 +41,6 @@ function headline(r: any): { text: string; tone: 'green' | 'amber' | 'red' | 'vi
   if (p.action === 'new') return { text: p.credit > 0 ? `לרשום תשלום חדש – להחליט על ${(p.credit / 100).toLocaleString('en-US')}₪ שלא שויכו` : 'לרשום תשלום חדש – לבדוק את החלוקה', tone: 'amber' };
   return { text: 'דורש בדיקה', tone: 'amber' };
 }
-const HEB_M = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
-const monthHe = (ym: string) => `${HEB_M[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
 const pollDeadline = (b: any) => (isIsoDate(b.deadline_date) && /^\d{2}:\d{2}$/.test(String(b.deadline_time)) ? fromJerusalem(b.deadline_date, b.deadline_time).toISOString() : String(b.deadline || ''));
 const AUDIT_HE: Record<string, string> = {
   'payment.create': 'רישום תשלום', 'payment.cancel': 'סימון "לא שולם"', 'allocation.create': 'שיוך תשלום לחיוב', 'allocation.reverse': 'ביטול שיוך',
@@ -183,7 +181,7 @@ export function adminRoutes2(app: Express) {
             <p class="muted">${st && st.plan ? 'הדירה בהסדר חוב. ' : ''}החלוקה המוצעת כבר ממולאת. חיוב מיוחד – רק אם בטוחים. מה שלא משויך נשמר כזכות.</p>
             <form method="post" action="/admin/import-rows/${r.id}" class="stack" id="split">${csrf(req)}<input type="hidden" name="action" value="new"><input type="hidden" name="apartmentId" value="${aptId}"><input type="hidden" id="amount" value="${(r.amount_ils / 100).toFixed(2)}">
               ${r.proposal?.canceledPaymentId ? html`<label class="check option"><input type="checkbox" name="replaces" value="${r.proposal.canceledPaymentId}" checked> זהו תשלום חלופי לתשלום #${r.proposal.canceledPaymentId} שסומן "לא שולם"</label>` : ''}
-              ${table(['חיוב', 'מועד', ['פתוח', 'num'], 'סכום לשיוך (₪)'], charges.map((c) => html`<tr><td>${c.description} ${c.plan_id ? tag('בהסדר', 'violet') : ''}${c.kind === 'special' ? tag('חיוב מיוחד', 'amber') : ''}</td><td>${fmtDate(c.due_date)}</td><td class="num">${money(c.open)}</td>
+              ${table(['חיוב', 'מועד', ['פתוח', 'num'], 'סכום לשיוך (₪)'], charges.map((c) => html`<tr><td>${chargeDescription(c)} ${c.plan_id ? tag('בהסדר', 'violet') : ''}${c.kind === 'special' ? tag('חיוב מיוחד', 'amber') : ''}</td><td>${fmtDate(c.due_date)}</td><td class="num">${money(c.open)}</td>
                 <td><div class="alloc-cell"><input data-alloc name="alloc_${c.id}" inputmode="decimal" placeholder="0" value="${sug.get(c.id) ? (sug.get(c.id)! / 100).toFixed(2) : ''}"><button type="button" class="btn ghost small" data-fill="${(c.open / 100).toFixed(2)}">מלא</button></div></td></tr>`), 'אין חיובים פתוחים – הכל יישמר כזכות')}
               <div class="split-bar"><p id="split-sum"></p></div>${field('הערה (לא חובה)', html`<input name="note" maxlength="200">`)}<button class="${r.proposal?.action === 'link' ? '' : 'primary'}">רישום תשלום והפקת קבלה</button></form></div>`}</div>` : ''}
         <details class="card"><summary>${icon('more')} לא עכשיו – דילוג או דחייה</summary><div class="actions"><form method="post" action="/admin/import-rows/${r.id}" class="actions">${csrf(req)}<input type="hidden" name="action" value="skip"><input name="note" required placeholder="סיבת דילוג (חובה)" maxlength="160"><button>דילוג על השורה</button></form>
@@ -230,7 +228,7 @@ export function adminRoutes2(app: Express) {
       res.send(page(req, 'קבלות', html`<div class="heading"><div><h1>קבלות</h1><p>${total} קבלות${qs || month || st ? ' בסינון הנוכחי' : ''}. מספר קבלה נשמר גם בהדפסה חוזרת.</p></div></div>
         ${!b.receipts_live ? html`<div class="info-banner">${icon('alert')}<span>נוסח הקבלה ומספורה ממתינים לאישור רואה חשבון, ולכן הקבלות מסומנות בהתאם. <a href="/admin/settings#issuer">לפרטי המנפיק</a></span></div>` : ''}
         <div class="card"><form method="get" class="toolbar"><label class="search">${icon('search')}<input type="search" name="q" value="${qs}" placeholder="מספר קבלה, משלם או מספר דירה" aria-label="חיפוש קבלה"></label>
-          <select name="month" aria-label="חודש"><option value="">כל החודשים</option>${options(Array.from({ length: 18 }, (_, i) => { const d = new Date(Date.UTC(Number(today().slice(0, 4)), Number(today().slice(5, 7)) - 1 - i, 1)); const v = d.toISOString().slice(0, 7); return [v, monthHe(v)] as [string, string]; }), month)}</select>
+          <select name="month" aria-label="חודש"><option value="">כל החודשים</option>${options(Array.from({ length: 18 }, (_, i) => { const d = new Date(Date.UTC(Number(today().slice(0, 4)), Number(today().slice(5, 7)) - 1 - i, 1)); const v = d.toISOString().slice(0, 7); return [v, monthLabel(v)] as [string, string]; }), month)}</select>
           <select name="status" aria-label="מצב"><option value="">כל הקבלות</option>${options([['valid', 'תקפות'], ['canceled', 'מבוטלות']], st)}</select><button>${icon('search')}<span>סינון</span></button>${qs || month || st ? html`<a class="btn ghost" href="/admin/receipts">ניקוי</a>` : ''}</form>
         ${table(['מספר', 'דירה', 'משלם', 'תאריך תשלום', ['סכום', 'num'], 'מצב', ''], list.map((r) => html`<tr><td><b>${r.number}</b></td><td><a href="/admin/apartments/${r.apartment_id}">${r.apt}</a></td><td>${r.payer}</td><td>${fmtDate(r.payment_date)}</td><td class="num">${money(r.total)}</td>
           <td>${r.canceled_at ? html`${tag('מבוטלת', 'red')} <small>${r.cancel_reason}</small>` : tag('תקפה', 'green')}${r.replaces ? html` <small>מחליפה ${r.replaces}</small>` : ''}${r.is_demo ? html` ${tag('הדגמה', 'amber')}` : ''}</td>

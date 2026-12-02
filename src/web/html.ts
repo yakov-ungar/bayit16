@@ -1,5 +1,6 @@
 import type { Request } from 'express';
 import { isDemo } from '../lib/config.js';
+import { monthLabel } from '../lib/clock.js';
 import { fmtMoney } from '../lib/money.js';
 
 export class Raw { constructor(public s: string) {} toString() { return this.s; } }
@@ -96,7 +97,7 @@ export function page(req: Request, title: string, body: Raw, opts: { bare?: bool
   const flash = (req as any).flash as { ok?: string; err?: string } | undefined;
   const flashHtml = html`${flash?.ok ? html`<div class="flash ok" role="status">${icon('check')}<span>${flash.ok}</span></div>` : ''}${flash?.err ? html`<div class="flash err" role="alert">${icon('alert')}<span>${flash.err}</span></div>` : ''}`;
   const demo = isDemo() ? html`<div class="demo-banner">מצב הדגמה · כל הנתונים בדויים · קבלות מסומנות "הדגמה"</div>` : '';
-  const script = html`<script src="/static/app.js?v=5" defer></script>`;
+  const script = html`<script src="/static/app.js?v=6" defer></script>`;
   if (opts.bare || !s) {
     const corner = opts.corner ? html`<div class="bare-top"><a class="corner-switch" href="${opts.corner.href}">${icon(opts.corner.icon)}<span>${opts.corner.label}</span></a></div>` : '';
     return html`${head(title)}<body class="bare">${demo}${corner}<main id="main" class="auth">${brand}${flashHtml}${body}</main>${script}</body></html>`.s;
@@ -170,7 +171,13 @@ export function sectionNav(items: [href: string, label: string][]) {
   return html`<nav class="section-nav" aria-label="קפיצה לאזור בדף">${items.map(([h, l]) => html`<a href="${h}">${l}</a>`)}</nav>`;
 }
 
-const HEB_MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
+/** Render generated dues descriptions that were stored before month numbers were shown. */
+export function chargeDescription(charge: { kind: string; period: string | null; description: string }): string {
+  if (charge.kind !== 'dues' || !charge.period) return charge.description;
+  const label = `דמי ועד ${monthLabel(charge.period)}`;
+  return charge.description === label.replace(/ \(\d+\)/, '') ? label : charge.description;
+}
+
 /** Hebrew month picker (value "YYYY-MM"), replaces the browser's English <input type=month>. */
 export function monthSelect(name: string, selected: string, o: { from?: string; months?: number; required?: boolean; label?: string } = {}) {
   const sel = selected.slice(0, 7);
@@ -180,9 +187,10 @@ export function monthSelect(name: string, selected: string, o: { from?: string; 
   const opts: [string, string][] = [];
   for (let i = 0; i < count; i++) {
     const idx = startIdx + i; const y = Math.floor(idx / 12), m = (idx % 12) + 1;
-    opts.push([`${y}-${String(m).padStart(2, '0')}`, `${HEB_MONTHS[m - 1]} ${y}`]);
+    const value = `${y}-${String(m).padStart(2, '0')}`;
+    opts.push([value, monthLabel(value)]);
   }
-  if (!opts.some(([v]) => v === sel)) opts.push([sel, sel]);
+  if (!opts.some(([v]) => v === sel)) opts.push([sel, /^\d{4}-(0[1-9]|1[0-2])$/.test(sel) ? monthLabel(sel) : sel]);
   return html`<select name="${name}" ${o.required ? raw('required') : ''} ${o.label ? raw(`aria-label="${esc(o.label)}"`) : ''}>${options(opts, sel)}</select>`;
 }
 

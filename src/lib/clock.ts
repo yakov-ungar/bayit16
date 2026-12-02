@@ -60,7 +60,11 @@ export function isIsoDate(s: unknown): s is string {
   return m >= 1 && m <= 12 && d >= 1 && d <= daysInMonth(y, m);
 }
 const HEB_MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
-export function monthLabel(d: string): string { const { y, m } = parts(d); return `${HEB_MONTHS[m - 1]} ${y}`; }
+export function monthLabel(d: string, includeYear = true): string {
+  const { y, m } = parts(d);
+  const label = `${HEB_MONTHS[m - 1]} (${m})`;
+  return includeYear ? `${label} ${y}` : label;
+}
 export function fmtDate(d: string | null | undefined): string {
   if (!d) return '';
   const { y, m, d: dd } = parts(String(d).slice(0, 10));

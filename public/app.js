@@ -205,7 +205,7 @@
     var HEB = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
     var val = function (n) { var el = debt.querySelector('[name="' + n + '"]:checked') || debt.querySelector('[name="' + n + '"]'); return el ? el.value : ''; };
     var money = function (a) { return '₪' + (a / 100).toLocaleString('en-US', { minimumFractionDigits: a % 100 ? 2 : 0, maximumFractionDigits: 2 }); };
-    var monthName = function (ym, add) { var y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7)) - 1 + add; y += Math.floor(m / 12); m = ((m % 12) + 12) % 12; return HEB[m] + ' ' + y; };
+    var monthName = function (ym, add) { var y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7)) - 1 + add; y += Math.floor(m / 12); m = ((m % 12) + 12) % 12; return HEB[m] + ' (' + (m + 1) + ') ' + y; };
     var desc = debt.querySelector('[name="description"]');
     var renderDebt = function () {
       var planOn = val('pay') === 'plan';

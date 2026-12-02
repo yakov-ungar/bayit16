@@ -5,7 +5,7 @@ import { fmtDate, fmtDateTime, today } from '../lib/clock.js';
 import { requestLoginLink, consumeLoginToken, createSession, revokeSession } from '../services/auth.js';
 import { apartmentStatus, KIND_LABEL, METHOD_LABEL, SOURCE_LABEL } from '../services/ledger.js';
 import { createTicket, vote, pollResults } from '../services/community.js';
-import { page, html, raw, csrf, money, table, field, tag, empty, Raw, kpi, icon, fileInput, notFound, backLink } from './html.js';
+import { chargeDescription, page, html, raw, csrf, money, table, field, tag, empty, Raw, kpi, icon, fileInput, notFound, backLink } from './html.js';
 import { action, upload, requireCsrf, SESSION_COOKIE, cookieOpts, setFlash } from './app.js';
 import { requireResident, intParam } from './guards.js';
 import { residentMaySeeDate } from './shared.js';
@@ -104,7 +104,7 @@ export function residentRoutes(app: Express) {
           ${kpi('זכות לטובת הדירה', money(st.credit), st.credit ? 'תקוזז מחיובים הבאים' : undefined, { icon: 'wallet', tone: 'good' })}
         </div>
         ${planBlock(st.plan)}
-        <div class="card"><h2>חיובים פתוחים</h2>${table(['תיאור', 'סוג', 'מועד', ['פתוח', 'num'], 'מצב'], openRows.map((c) => html`<tr><td>${c.description}</td><td>${KIND_LABEL[c.kind]}</td><td>${fmtDate(c.due_date)}</td><td class="num">${money(c.open)}</td>
+        <div class="card"><h2>חיובים פתוחים</h2>${table(['תיאור', 'סוג', 'מועד', ['פתוח', 'num'], 'מצב'], openRows.map((c) => html`<tr><td>${chargeDescription(c)}</td><td>${KIND_LABEL[c.kind]}</td><td>${fmtDate(c.due_date)}</td><td class="num">${money(c.open)}</td>
           <td>${c.in_plan ? tag('בהסדר', 'violet') : c.due_date < today() ? tag('בפיגור', 'red') : c.due_date === today() ? tag('היום', 'amber') : tag('עתידי', 'gray')}</td></tr>`), 'אין חיובים פתוחים 🙂')}</div>
         <div class="card"><h2>תשלומים וקבלות</h2>${table(['תאריך', ['סכום', 'num'], 'אמצעי', 'מקור', 'קבלה'], pays.map((p) => html`<tr><td>${fmtDate(p.payment_date)}</td><td class="num">${money(p.amount)}</td><td>${METHOD_LABEL[p.method as keyof typeof METHOD_LABEL]}</td>
           <td>${SOURCE_LABEL[p.source as keyof typeof SOURCE_LABEL]}${p.status === 'canceled' ? html` ${tag('לא שולם', 'red')}` : ''}</td>
