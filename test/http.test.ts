@@ -206,6 +206,30 @@ test('documents and expenses CRUD with attachments; residents cannot see invoice
   assert.ok((await one(pool, 'SELECT archived_at FROM expenses WHERE id=$1', [eid])).archived_at);
 });
 
+test('settings sends a test email to the entered address and reports delivery errors', async () => {
+  const b = browser();
+  await b.post('/admin/login', { email: 'admin@example.test', password: 'correct horse battery' }, '/admin/login');
+  const settings = '/admin/settings';
+  const endpoint = `${settings}/test-email`;
+  assert.match(await (await b.req(settings)).text(), /action="\/admin\/settings\/test-email"/);
+  sent.length = 0;
+  await b.post(endpoint, { email: 'first,second@example.test' }, settings);
+  assert.match(await (await b.req(settings)).text(), /יש להזין כתובת דוא״ל אחת תקינה/);
+  assert.equal(sent.length, 0);
+
+  const result = await b.post(endpoint, { email: 'mail-test+settings@example.test' }, settings);
+  assert.equal(result.headers.get('location'), `${settings}#test-email`);
+  assert.deepEqual(sent.map((mail) => mail.to), ['mail-test+settings@example.test']);
+
+  setTransport({ async send() { throw new Error('SMTP unavailable'); } });
+  try {
+    await b.post(endpoint, { email: 'mail-test@example.test' }, settings);
+    assert.match(await (await b.req(settings)).text(), /שליחת דוא״ל הבדיקה נכשלה/);
+  } finally {
+    setTransport({ async send(m) { sent.push(m); } });
+  }
+});
+
 test('admin login rate limit and wrong password', async () => {
   const b = browser();
   const r = await b.post('/admin/login', { email: 'admin@example.test', password: 'nope' }, '/admin/login');

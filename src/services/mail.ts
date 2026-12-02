@@ -22,6 +22,14 @@ function getTransport(): MailTransport {
   return transport;
 }
 
+export async function sendTestEmail(to: string) {
+  await getTransport().send({
+    to,
+    subject: 'דוא״ל בדיקה מבית 16',
+    text: 'זוהי הודעת בדיקה ממערכת ניהול ועד הבית של בית 16.',
+  });
+}
+
 export async function enqueue(db: Db, m: { kind: 'login' | 'reminder' | 'other'; to: string; subject: string; text: string; residentId?: number | null; reminderId?: number | null; dedupeKey?: string | null }) {
   const r = await one(db, `INSERT INTO email_outbox (kind, to_email, subject, body_text, resident_id, reminder_id, dedupe_key) VALUES ($1,$2,$3,$4,$5,$6,$7)
      ON CONFLICT (dedupe_key) DO NOTHING RETURNING id`, [m.kind, m.to, m.subject, m.text, m.residentId ?? null, m.reminderId ?? null, m.dedupeKey ?? null]);
