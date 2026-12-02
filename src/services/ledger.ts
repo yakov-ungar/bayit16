@@ -332,3 +332,43 @@ export async function planInstallmentForMonth(db: Db, apartmentId: number, month
     [apartmentId, monthStart(month), mode]);
   return rows;
 }
+
+/**
+ * "רישום חוב": records what an apartment owes and, optionally, over which period it will be paid – in one step.
+ * The debt is a charge (an opening balance when it predates the system); a payment plan reschedules it together
+ * with any open charges the admin chose to include, so the principal is never counted twice.
+ */
+export async function recordDebt(db: PoolClient, actor: Actor, d: {
+  apartmentId: number; description: string; amount: number | null; dueDate: string; kind: 'opening' | 'other'; notes?: string | null;
+  includeChargeIds?: number[];
+  plan?: { by: 'count' | 'installment'; count?: number; installment?: number; firstDue: string; collectionMode: 'manual' | 'automatic' } | null;
+}): Promise<{ chargeId: number | null; planId: number | null }> {
+  await lockApartment(db, d.apartmentId);
+  const include = [...new Set(d.includeChargeIds ?? [])];
+  if (!(d.amount && d.amount > 0) && !include.length) throw new UserError('יש להזין סכום חוב, או לבחור חיובים קיימים לכלול בהסדר');
+  if (d.kind === 'opening' && d.amount && !String(d.notes || '').trim()) throw new UserError('לחוב קודם יש לתעד מאיפה הגיע הסכום (למשל: דף חשבון של הוועד הקודם)');
+  if (include.length && !d.plan) throw new UserError('חיובים קיימים נכללים רק בהסדר תשלומים');
+  let chargeId: number | null = null;
+  if (d.amount && d.amount > 0) {
+    chargeId = await createCharge(db, actor, { apartmentId: d.apartmentId, kind: d.kind, description: d.description.trim() || 'חוב', amount: d.amount, dueDate: d.dueDate, notes: d.notes ?? null });
+  }
+  let planId: number | null = null;
+  if (d.plan) {
+    const ids = [...(chargeId ? [chargeId] : []), ...include];
+    const open = await openCharges(db, d.apartmentId);
+    const principal = open.filter((c) => ids.includes(c.id)).reduce((s, c) => s + c.open, 0);
+    let installment: number;
+    if (d.plan.by === 'count') {
+      const n = Math.round(Number(d.plan.count));
+      if (!(n >= 1 && n <= 120)) throw new UserError('מספר התשלומים צריך להיות בין 1 ל-120');
+      installment = Math.ceil(principal / n);
+    } else {
+      installment = Math.round(Number(d.plan.installment));
+      if (!(installment > 0)) throw new UserError('סכום התשלום החודשי חייב להיות חיובי');
+      if (Math.ceil(principal / installment) > 120) throw new UserError('יותר מ-120 תשלומים – יש להגדיל את התשלום החודשי');
+    }
+    planId = await createDebtPlan(db, actor, { apartmentId: d.apartmentId, chargeIds: ids, installmentAmount: installment, firstDue: d.plan.firstDue,
+      collectionMode: d.plan.collectionMode, title: d.description.trim() || 'הסדר חוב', notes: d.notes ?? undefined });
+  }
+  return { chargeId, planId };
+}

@@ -1,18 +1,18 @@
 import type { Express, Request } from 'express';
 import { pool, q, one, tx } from '../lib/db.js';
-import { fmtDate, fmtDateTime, today, monthStart, monthLabel, addMonths, isIsoDate } from '../lib/clock.js';
+import { fmtDate, fmtDateTime, today, monthStart, monthLabel, addMonths, isIsoDate, dueDateFor } from '../lib/clock.js';
 import { parseShekels } from '../lib/money.js';
 import { UserError } from '../lib/errors.js';
 import { adminLogin, createSession, revokeSession } from '../services/auth.js';
 import {
   apartmentStatus, openCharges, suggestAllocation, recordPayment, cancelPayment, allocate, reverseAllocation, applyCredit,
-  createCharge, voidCharge, createDebtPlan, cancelDebtPlan, setTerms, KIND_LABEL, METHOD_LABEL, SOURCE_LABEL, paymentUnallocated, Method,
+  createCharge, voidCharge, createDebtPlan, cancelDebtPlan, setTerms, recordDebt, KIND_LABEL, METHOD_LABEL, SOURCE_LABEL, paymentUnallocated, Method,
 } from '../services/ledger.js';
 import { monthSummary, monthlySeries } from '../services/reports.js';
 import { createApartment, updateApartment, archiveApartment, addResident, updateResident } from '../services/apartments.js';
 import { addAlias, removeAlias } from '../services/imports.js';
 import { createAssessment } from '../services/billing.js';
-import { page, html, raw, csrf, money, table, field, tag, options, empty, Raw, icon, kpi, actionsMenu, sectionNav, monthSelect, notFound } from './html.js';
+import { page, html, raw, csrf, money, table, field, tag, options, empty, Raw, icon, kpi, actionsMenu, sectionNav, monthSelect, notFound, backLink } from './html.js';
 import { action, setFlash, SESSION_COOKIE, cookieOpts } from './app.js';
 import { requireAdmin, actorOf, intParam } from './guards.js';
 import { planBlock } from './resident.js';
@@ -156,7 +156,7 @@ export function adminRoutes(app: Express) {
       const t0 = terms[0];
       res.send(page(req, `דירה ${a.number}`, html`<a class="back" href="/admin/apartments">${icon('arrow')}<span>כל הדירות</span></a>
         <div class="heading"><div><h1>דירה ${a.number} · משפחת ${a.family_name} ${a.archived_at ? tag('בארכיון', 'gray') : ''}</h1><p>${statusTag(st)} · גבייה ${t0?.collection_mode === 'automatic' ? 'אוטומטית' : 'ידנית'} · ${t0 ? html`${money(t0.monthly_fee)} ב-${t0.due_day} לחודש` : ''}</p></div>
-          <div class="actions"><a class="btn primary" href="/admin/apartments/${id}/pay">${icon('coins')}<span>רישום תשלום</span></a><a class="btn" href="#plan">${icon('calendar')}<span>הסדר חוב</span></a></div></div>
+          <div class="actions"><a class="btn primary" href="/admin/apartments/${id}/pay">${icon('coins')}<span>רישום תשלום</span></a><a class="btn" href="/admin/apartments/${id}/debt">${icon('calendar')}<span>רישום חוב / הסדר</span></a></div></div>
         <div class="kpis">
           ${kpi('יתרה בפיגור', money(st.overdue), 'כולל תשלומי הסדר שמועדם עבר', { icon: 'alert', tone: 'featured' })}
           ${kpi('לתשלום היום', money(st.dueToday), undefined, { icon: 'calendar', tone: st.dueToday ? 'warn' : 'good' })}
@@ -263,18 +263,81 @@ export function adminRoutes(app: Express) {
 
   // ------------------------------------------------------------ manual payment
   // Quick "record payment" entry point: pick an apartment (overdue first).
-  app.get('/admin/pay', async (req, res, next) => {
+  const aptPicker = (title: string, sub: string, suffix: string) => async (req: Request, res: any, next: any) => {
     try {
       const apts = await q(pool, 'SELECT id, number, family_name FROM apartments WHERE archived_at IS NULL ORDER BY length(number), number');
       const rows = [];
       for (const a of apts) rows.push({ ...a, st: await apartmentStatus(pool, a.id) });
       rows.sort((x, y) => y.st.overdue - x.st.overdue);
-      res.send(page(req, 'רישום תשלום', html`<div class="heading"><div><h1>רישום תשלום</h1><p>על איזו דירה התקבל הכסף? דירות עם חוב מוצגות ראשונות.</p></div></div>
-        <label class="search wide">${icon('search')}<input type="search" data-filter-cards="#pay-picker" placeholder="חיפוש לפי מספר דירה או משפחה" aria-label="חיפוש דירה" autofocus></label>
-        <div class="apt-grid" id="pay-picker">${rows.map((a) => html`<a class="apt-card" href="/admin/apartments/${a.id}/pay" data-search="${a.number} ${a.family_name}">
-          <span class="apt-num">${a.number}</span><span class="apt-info"><b>משפחת ${a.family_name}</b>${a.st.overdue > 0 ? html`<span class="tag red">בפיגור ${money(a.st.overdue)}</span>` : html`<span class="tag green">מעודכן</span>`}</span>${icon('arrow', 'ico go')}</a>`)}</div>`));
+      res.send(page(req, title, html`<div class="heading"><div><h1>${title}</h1><p>${sub}</p></div></div>
+        <label class="search wide">${icon('search')}<input type="search" data-filter-cards="#apt-picker" placeholder="חיפוש לפי מספר דירה או משפחה" aria-label="חיפוש דירה" autofocus></label>
+        <div class="apt-grid" id="apt-picker">${rows.map((a) => html`<a class="apt-card" href="/admin/apartments/${a.id}/${suffix}" data-search="${a.number} ${a.family_name}">
+          <span class="apt-num">${a.number}</span><span class="apt-info"><b>משפחת ${a.family_name}</b>${a.st.overdue > 0 ? html`<span class="tag red">בפיגור ${money(a.st.overdue)}</span>` : a.st.plan && !a.st.plan.completed ? html`<span class="tag violet">בהסדר · יתרה ${money(a.st.plan.remainingPrincipal)}</span>` : html`<span class="tag green">מעודכן</span>`}</span>${icon('arrow', 'ico go')}</a>`)}</div>`));
+    } catch (e) { next(e); }
+  };
+  // Quick entry points: pick an apartment (overdue first).
+  app.get('/admin/pay', aptPicker('רישום תשלום', 'על איזו דירה התקבל הכסף? דירות עם חוב מוצגות ראשונות.', 'pay'));
+  app.get('/admin/debt', aptPicker('רישום חוב', 'לאיזו דירה לרשום חוב? אחר כך תבחרו אם ישולם בבת אחת או בתשלומים.', 'debt'));
+
+  // ------------------------------------------------------------ רישום חוב (debt + optional payment period)
+  app.get('/admin/apartments/:id/debt', async (req, res, next) => {
+    try {
+      const id = intParam(req.params.id);
+      const a = await one(pool, 'SELECT * FROM apartments WHERE id=$1 AND archived_at IS NULL', [id]);
+      if (!a) return res.status(404).send(page(req, 'לא נמצא', notFound('הדירה לא נמצאה', 'ייתכן שהדירה הועברה לארכיון.', '/admin/debt')));
+      const t0 = await one(pool, `SELECT due_day, collection_mode FROM apartment_terms WHERE apartment_id=$1 ORDER BY effective_month DESC LIMIT 1`, [id]);
+      const open = (await openCharges(pool, id)).filter((c) => !c.plan_id && c.due_date <= today());
+      const st = await apartmentStatus(pool, id);
+      const nextMonth = addMonths(monthStart(today()), 1);
+      const dueDay = t0?.due_day ?? 10;
+      res.send(page(req, 'רישום חוב', html`${backLink(`/admin/apartments/${id}`, `דירה ${a.number} · משפחת ${a.family_name}`)}
+        <div class="heading"><div><h1>רישום חוב</h1><p>כאן רושמים שהדירה חייבת כסף, ובאיזו תקופה החוב ישולם.</p></div></div>
+        ${st.plan && !st.plan.completed ? html`<div class="info-banner">${icon('alert')}<span>לדירה כבר יש הסדר פעיל (יתרה ${money(st.plan.remainingPrincipal)}). אפשר להוסיף הסדר נוסף, או לבטל את הקיים בדף הדירה.</span></div>` : ''}
+        <form method="post" action="/admin/apartments/${id}/debt" class="stack" id="debt-form" data-debt-form>${csrf(req)}
+          <div class="card step"><h2><span class="stepnum">1</span>מה החוב?</h2>
+            <div class="seg" role="radiogroup" aria-label="סוג החוב">
+              <label><input type="radio" name="kind" value="opening" checked>${icon('history')}<span>חוב קודם<small>מלפני השימוש במערכת</small></span></label>
+              <label><input type="radio" name="kind" value="other">${icon('tag')}<span>חוב אחר<small>נזק, השתתפות, הלוואה וכו׳</small></span></label></div>
+            <div class="fields">${field('תיאור (יופיע לדייר ובקבלה)', html`<input name="description" required maxlength="120" value="חוב קודם">`)}
+              ${field('סכום החוב', html`<div class="suffix-input"><input name="amount" id="debt-amount" inputmode="decimal" placeholder="0.00" autocomplete="off"><span>₪</span></div>`, open.length ? 'אפשר להשאיר ריק אם רק מסדירים חיובים קיימים (למטה)' : undefined)}
+              ${field('מתי היה צריך לשלם', html`<input type="date" name="dueDate" required value="${today()}">`, 'בתשלומים – המועדים נקבעים בשלב 2')}</div>
+            ${field('מקור / תיעוד', html`<input name="notes" maxlength="300" placeholder="למשל: לפי דף חשבון של הוועד הקודם מיום …">`, 'חובה לחוב קודם – כדי שיהיה ברור מאיפה הגיע הסכום')}
+            ${open.length ? html`<details class="card sub"><summary>${icon('plus')} לכלול גם חיובים פתוחים קיימים של הדירה (${open.length} · ${money(open.reduce((x, c) => x + c.open, 0))})</summary>
+              <p class="muted">רק בתשלומים. החיובים לא נרשמים פעמיים – הם פשוט נפרסים לפי ההסדר.</p><div class="option-cards">${open.map((c) => html`<label class="check option"><input type="checkbox" name="include" value="${c.id}" data-open="${(c.open / 100).toFixed(2)}"> ${c.description} · ${money(c.open)} · ${fmtDate(c.due_date)}</label>`)}</div></details>` : ''}</div>
+          <div class="card step"><h2><span class="stepnum">2</span>איך החוב ישולם?</h2>
+            <div class="seg" role="radiogroup" aria-label="אופן התשלום">
+              <label><input type="radio" name="pay" value="once" data-pay>${icon('coins')}<span>בבת אחת<small>במועד שנקבע בשלב 1</small></span></label>
+              <label><input type="radio" name="pay" value="plan" data-pay checked>${icon('calendar')}<span>בתשלומים<small>בחירת מספר תשלומים ותקופה</small></span></label></div>
+            <div data-plan-fields>
+              <div class="seg" role="radiogroup" aria-label="חישוב התשלומים" style="margin-top:.8rem">
+                <label><input type="radio" name="by" value="count" checked>לפי מספר תשלומים</label><label><input type="radio" name="by" value="installment">לפי סכום חודשי</label></div>
+              <div class="fields" style="margin-top:.8rem">
+                <label class="field" data-by="count"><span class="label">מספר תשלומים</span><select name="count">${options(Array.from({ length: 36 }, (_, i) => [String(i + 1), `${i + 1} תשלומים`] as [string, string]), '10')}</select></label>
+                <label class="field" data-by="installment" hidden><span class="label">תשלום חודשי</span><div class="suffix-input"><input name="installment" inputmode="decimal" placeholder="0.00"><span>₪</span></div></label>
+                ${field('תשלום ראשון בחודש', monthSelect('firstMonth', nextMonth, { from: addMonths(monthStart(today()), -6), months: 36, label: 'חודש התשלום הראשון' }))}
+                ${field('ביום', html`<select name="firstDay">${options(Array.from({ length: 28 }, (_, i) => [String(i + 1), `${i + 1} לחודש`] as [string, string]), String(dueDay))}</select>`)}
+                ${field('גבייה', html`<select name="mode">${options([['manual', 'ידנית – ישראל רושם כל תשלום'], ['automatic', 'יחד עם הגבייה האוטומטית']], t0?.collection_mode ?? 'manual')}</select>`)}</div>
+              <div class="plan-preview" id="plan-preview" aria-live="polite"></div></div></div>
+          <div class="sticky-actions"><button class="primary big">${icon('check')}<span>רישום החוב</span></button><a class="btn" href="/admin/apartments/${id}">ביטול</a></div></form>`));
     } catch (e) { next(e); }
   });
+  app.post('/admin/apartments/:id/debt', action(async (req, res) => {
+    const id = intParam(req.params.id);
+    const b = req.body;
+    const amount = String(b.amount || '').trim() ? shekels(b.amount, 'סכום החוב') : null;
+    const include = ([] as string[]).concat(b.include || []).map(Number).filter((x) => x > 0);
+    const plan = b.pay === 'plan' ? {
+      by: (b.by === 'installment' ? 'installment' : 'count') as 'count' | 'installment',
+      count: Number(b.count), installment: b.by === 'installment' ? shekels(b.installment, 'תשלום חודשי') : undefined,
+      firstDue: dueDateFor(`${String(b.firstMonth || '').slice(0, 7)}-01`, Math.min(28, Math.max(1, Number(b.firstDay) || 10))),
+      collectionMode: (b.mode === 'automatic' ? 'automatic' : 'manual') as 'manual' | 'automatic',
+    } : null;
+    if (plan && !/^\d{4}-\d{2}$/.test(String(b.firstMonth))) throw new UserError('יש לבחור את חודש התשלום הראשון');
+    const r = await tx((c) => recordDebt(c, actorOf(req), { apartmentId: id, description: String(b.description || ''), amount, dueDate: reqDate(b.dueDate, 'מועד החוב'),
+      kind: b.kind === 'other' ? 'other' : 'opening', notes: b.notes || null, includeChargeIds: include, plan }));
+    setFlash(res, { ok: r.planId ? 'החוב נרשם עם הסדר תשלומים. לוח התשלומים מופיע בדף הדירה ואצל הדייר.' : 'החוב נרשם.' });
+    return `/admin/apartments/${id}${r.planId ? '#plan' : '#charges'}`;
+  }, (req) => `/admin/apartments/${req.params.id}/debt`));
 
   // Same allocation rules as the server uses when nothing is typed: used for live auto-split.
   app.get('/admin/apartments/:id/suggest', async (req, res, next) => {

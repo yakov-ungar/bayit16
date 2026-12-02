@@ -496,3 +496,7 @@ a.list-item:hover { border-color: var(--brand); }
 .corner-switch .ico { width: 18px; height: 18px; }
 .corner-switch:hover { color: var(--brand); border-color: var(--brand); }
 .bare-top + .auth { padding-top: 1rem; }
+.plan-preview { margin-top: 1rem; padding: .9rem 1rem; border-radius: 14px; background: var(--brand-soft); color: var(--brand); line-height: 1.7; font-weight: 600; }
+.plan-preview b { font-size: 1.05rem; }
+[data-plan-fields][hidden], [data-by][hidden], .plan-preview[hidden] { display: none !important; }
+.seg label > .ico { flex: none; }

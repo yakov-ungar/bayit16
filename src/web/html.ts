@@ -87,7 +87,7 @@ function head(title: string): Raw {
 <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/static/icons/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
 <link rel="preload" href="/static/fonts/heebo-hebrew-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-<title>${title} · בית 16</title><link rel="stylesheet" href="/static/app.css?v=7"></head>`;
+<title>${title} · בית 16</title><link rel="stylesheet" href="/static/app.css?v=8"></head>`;
 }
 const brand = html`<div class="brand"><span class="mark" aria-hidden="true">16</span><div><b>בית 16</b><small>יהודה המכבי 16 · כניסה ג׳</small></div></div>`;
 
@@ -96,7 +96,7 @@ export function page(req: Request, title: string, body: Raw, opts: { bare?: bool
   const flash = (req as any).flash as { ok?: string; err?: string } | undefined;
   const flashHtml = html`${flash?.ok ? html`<div class="flash ok" role="status">${icon('check')}<span>${flash.ok}</span></div>` : ''}${flash?.err ? html`<div class="flash err" role="alert">${icon('alert')}<span>${flash.err}</span></div>` : ''}`;
   const demo = isDemo() ? html`<div class="demo-banner">מצב הדגמה · כל הנתונים בדויים · קבלות מסומנות "הדגמה"</div>` : '';
-  const script = html`<script src="/static/app.js?v=4" defer></script>`;
+  const script = html`<script src="/static/app.js?v=5" defer></script>`;
   if (opts.bare || !s) {
     const corner = opts.corner ? html`<div class="bare-top"><a class="corner-switch" href="${opts.corner.href}">${icon(opts.corner.icon)}<span>${opts.corner.label}</span></a></div>` : '';
     return html`${head(title)}<body class="bare">${demo}${corner}<main id="main" class="auth">${brand}${flashHtml}${body}</main>${script}</body></html>`.s;
@@ -122,6 +122,7 @@ export function page(req: Request, title: string, body: Raw, opts: { bare?: bool
       <div class="appbar-title"><small>${admin ? 'ניהול ועד הבית' : 'אזור דיירים'}</small><b>${title}</b></div>
       ${admin ? html`<details class="menu quick-add"><summary class="btn primary small" aria-label="פעולה חדשה">${icon('plus')}<span>פעולה חדשה</span></summary><div class="menu-body">
         <a class="menu-item" href="/admin/pay">${icon('coins')}<span><b>רישום תשלום</b><small>כסף שהתקבל מדייר</small></span></a>
+        <a class="menu-item" href="/admin/debt">${icon('calendar')}<span><b>רישום חוב</b><small>מי חייב, כמה, ובאיזו תקופה ישלם</small></span></a>
         <a class="menu-item" href="/admin/expenses#new">${icon('wallet')}<span><b>הוספת הוצאה</b><small>חשבון ספק עם חשבונית</small></span></a>
         <a class="menu-item" href="/admin/imports#upload">${icon('import')}<span><b>ייבוא דוח תשלומט</b><small>העלאת PDF לבדיקה</small></span></a>
         <a class="menu-item" href="/admin/assessments#new">${icon('tag')}<span><b>חיוב מיוחד</b><small>מעלית, גג, שיפוץ</small></span></a>

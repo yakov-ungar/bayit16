@@ -161,3 +161,34 @@ test('receipt numbers are unique and sequential under concurrency', async () => 
   assert.equal(new Set(nums).size, 8);
   assert.equal(nums[7] - nums[0], 7);
 });
+
+test('רישום חוב: debt with a payment period in one step, without double-counting included charges', async () => {
+  const { recordDebt } = await import('../src/services/ledger.js');
+  setToday('2026-12-01');
+  const apt = await mkApartment('40', 'חוב', { fee: 10000, start: '2026-11-01' });
+  await runBilling('2026-12-01');
+  // ₪1,000 in 3 payments from January: 333.34 + 333.34 + 333.32, nothing overdue now
+  const r = await tx((c) => recordDebt(c, ADMIN, { apartmentId: apt, description: 'חוב קודם', amount: 100000, dueDate: '2026-11-30', kind: 'opening', notes: 'דף חשבון',
+    plan: { by: 'count', count: 3, firstDue: '2027-01-10', collectionMode: 'manual' } }));
+  const inst = await q(pool, 'SELECT due_date, amount FROM debt_plan_installments WHERE plan_id=$1 ORDER BY seq', [r.planId]);
+  assert.deepEqual(inst.map((i) => i.amount), [33334, 33334, 33332]);
+  assert.deepEqual(inst.map((i) => i.due_date), ['2027-01-10', '2027-02-10', '2027-03-10']);
+  let s = await apartmentStatus(pool, apt, '2026-12-15');
+  assert.equal(s.plan!.remainingPrincipal, 100000);
+  assert.equal(s.plan!.future, 100000);
+  // an opening balance needs its source documented; a debt paid at once creates no plan
+  await assert.rejects(() => tx((c) => recordDebt(c, ADMIN, { apartmentId: apt, description: 'x', amount: 500, dueDate: '2026-12-01', kind: 'opening' })), /לתעד/);
+  const once = await tx((c) => recordDebt(c, ADMIN, { apartmentId: apt, description: 'נזק לדלת', amount: 25000, dueDate: '2026-12-20', kind: 'other' }));
+  assert.equal(once.planId, null);
+  // include existing open dues in a second plan by monthly amount: principal = open dues only once
+  const apt2 = await mkApartment('41', 'חוב2', { fee: 10000, start: '2026-10-01' });
+  await runBilling('2026-12-01');
+  const dues = await q(pool, `SELECT id FROM charges WHERE apartment_id=$1 AND kind='dues' ORDER BY period`, [apt2]);
+  const r2 = await tx((c) => recordDebt(c, ADMIN, { apartmentId: apt2, description: 'הסדר', amount: null, dueDate: '2026-12-01', kind: 'other',
+    includeChargeIds: dues.map((x) => x.id), plan: { by: 'installment', installment: 12000, firstDue: '2027-01-05', collectionMode: 'manual' } }));
+  const p2 = await one(pool, 'SELECT original_principal, installments_count FROM debt_plans WHERE id=$1', [r2.planId]);
+  assert.equal(p2.original_principal, 30000);
+  assert.equal(p2.installments_count, 3);
+  s = await apartmentStatus(pool, apt2, '2026-12-15');
+  assert.equal(s.overdue, 0, 'overdue dues moved into the plan are not overdue any more');
+});

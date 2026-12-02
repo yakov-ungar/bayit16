@@ -199,6 +199,52 @@
     cb.addEventListener('change', sync); sync();
   });
 
+  // ---- "רישום חוב": show/hide plan fields and preview the payment period live
+  var debt = document.querySelector('[data-debt-form]');
+  if (debt) {
+    var HEB = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
+    var val = function (n) { var el = debt.querySelector('[name="' + n + '"]:checked') || debt.querySelector('[name="' + n + '"]'); return el ? el.value : ''; };
+    var money = function (a) { return '₪' + (a / 100).toLocaleString('en-US', { minimumFractionDigits: a % 100 ? 2 : 0, maximumFractionDigits: 2 }); };
+    var monthName = function (ym, add) { var y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7)) - 1 + add; y += Math.floor(m / 12); m = ((m % 12) + 12) % 12; return HEB[m] + ' ' + y; };
+    var desc = debt.querySelector('[name="description"]');
+    var renderDebt = function () {
+      var planOn = val('pay') === 'plan';
+      debt.querySelector('[data-plan-fields]').hidden = !planOn;
+      var by = val('by');
+      debt.querySelectorAll('[data-by]').forEach(function (el) { el.hidden = el.getAttribute('data-by') !== by; });
+      var principal = Math.round(Number(val('amount') || 0) * 100);
+      debt.querySelectorAll('input[name="include"]:checked').forEach(function (c) { principal += Math.round(Number(c.getAttribute('data-open')) * 100); });
+      var out = document.getElementById('plan-preview');
+      if (!out) return;
+      out.textContent = '';
+      if (!planOn) { out.hidden = true; return; }
+      out.hidden = false;
+      if (!(principal > 0)) { out.textContent = 'הזינו סכום חוב כדי לראות את לוח התשלומים.'; return; }
+      var n, inst;
+      if (by === 'count') { n = Math.max(1, Number(val('count')) || 1); inst = Math.ceil(principal / n); n = Math.ceil(principal / inst); }
+      else { inst = Math.round(Number(val('installment') || 0) * 100); if (!(inst > 0)) { out.textContent = 'הזינו סכום חודשי.'; return; } n = Math.ceil(principal / inst); }
+      var last = principal - inst * (n - 1);
+      var first = val('firstMonth'), day = val('firstDay');
+      var b = document.createElement('b');
+      b.textContent = 'סה״כ ' + money(principal) + ' · ' + n + (n === 1 ? ' תשלום' : ' תשלומים');
+      out.appendChild(b);
+      out.appendChild(document.createElement('br'));
+      out.appendChild(document.createTextNode('מ־' + day + ' ב' + monthName(first, 0) + (n > 1 ? ' עד ' + day + ' ב' + monthName(first, n - 1) : '')));
+      out.appendChild(document.createElement('br'));
+      out.appendChild(document.createTextNode(n > 1 ? (last === inst ? n + ' × ' + money(inst) : (n - 1) + ' × ' + money(inst) + ' ותשלום אחרון ' + money(last)) : 'תשלום אחד של ' + money(principal)));
+      if (n > 120) out.appendChild(document.createTextNode(' · יותר מ-120 תשלומים – יש להגדיל את הסכום החודשי'));
+    };
+    debt.addEventListener('input', renderDebt); debt.addEventListener('change', renderDebt);
+    debt.querySelectorAll('[name="kind"]').forEach(function (r) {
+      r.addEventListener('change', function () {
+        if (!desc) return;
+        if (r.value === 'other' && desc.value === 'חוב קודם') desc.value = '';
+        if (r.value === 'opening' && !desc.value) desc.value = 'חוב קודם';
+      });
+    });
+    renderDebt();
+  }
+
   // ---- PWA: service worker (static assets only) + install button
   if ('serviceWorker' in navigator && window.isSecureContext) {
     window.addEventListener('load', function () { navigator.serviceWorker.register('/sw.js').catch(function () {}); });
