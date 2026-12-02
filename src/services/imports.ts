@@ -87,6 +87,11 @@ async function matchApartment(db: Db, payer: string, payDate: string | null) {
   if (!key) return { kind: 'unmatched' as const, apartmentId: null, evidence: ['חסר שם משלם'], candidates: [] };
   const alias = await one(db, `SELECT pa.apartment_id, pa.alias, a.number FROM payer_aliases pa JOIN apartments a ON a.id=pa.apartment_id WHERE pa.alias_norm=$1 AND pa.removed_at IS NULL`, [key]);
   if (alias) return { kind: 'clear' as const, apartmentId: alias.apartment_id, evidence: [`שם משלם מאושר "${alias.alias}" ← דירה ${alias.number}`], candidates: [] };
+  // Learned from history: this exact payer name was already approved for an apartment in an earlier report row.
+  const past = await q(db, `SELECT ir.apartment_id, a.number, max(ir.batch_id) AS batch_id FROM import_rows ir JOIN apartments a ON a.id=ir.apartment_id
+      WHERE ir.payer_norm=$1 AND ir.status IN ('posted','linked') AND a.archived_at IS NULL GROUP BY ir.apartment_id, a.number`, [key]);
+  if (past.length === 1) return { kind: 'clear' as const, apartmentId: past[0].apartment_id, evidence: [`השם אושר בעבר עבור דירה ${past[0].number} (ייבוא #${past[0].batch_id})`], candidates: [] };
+  if (past.length > 1) reasons.push(`השם אושר בעבר עבור כמה דירות (${past.map((x) => x.number).join(', ')})`);
   const residents = await q(db, `SELECT r.full_name, r.apartment_id, a.number, r.occupancy_start, r.occupancy_end FROM residents r JOIN apartments a ON a.id=r.apartment_id WHERE a.archived_at IS NULL`);
   const exact = residents.filter((r) => nameKey(r.full_name) === key);
   const exactApts = [...new Set(exact.map((r) => r.apartment_id))];
@@ -106,6 +111,7 @@ async function matchApartment(db: Db, payer: string, payDate: string | null) {
     if (shared.length && !partial.has(r.apartment_id)) partial.set(r.apartment_id, `חלק מהשם תואם לדייר "${r.full_name}"`);
   }
   for (const id of exactApts) partial.set(id, 'שם זהה לדייר רשום (במספר דירות)');
+  for (const x of past) partial.set(x.apartment_id, `השם אושר בעבר עבור דירה ${x.number}`);
   const candidates = [...partial.entries()].map(([id, why]) => ({ apartmentId: id, number: apts.find((a) => a.id === id)?.number ?? '?', why }));
   if (candidates.length) return { kind: 'ambiguous' as const, apartmentId: null, evidence: [...reasons, 'התאמה חלקית אינה מספיקה – נדרש אישור ידני'], candidates };
   return { kind: 'unmatched' as const, apartmentId: null, evidence: [...reasons, 'לא נמצא דייר או שם משלם מאושר'], candidates: [] };
@@ -266,7 +272,7 @@ export async function bulkConfirmClear(actor: Actor, batchId: number) {
       ok++;
     } catch (e: any) { failed.push({ rowId: r.id, error: e.message }); }
   }
-  await refreshProposals(pool, batchId);
+  await refreshProposals(pool);
   return { ok, failed };
 }
 

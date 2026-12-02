@@ -292,3 +292,28 @@ test('a payer name assigned once is remembered: the next row with that name matc
   assert.equal(await rememberPayer(pool, ADMIN, apt, 'בדויה חנה סבתא', 'x'), 'known');
   assert.equal(await rememberPayer(pool, ADMIN, apt, 'זיכרון דוד', 'x'), 'known');
 });
+
+test('a name approved earlier (even without "remember") is recognised in the next report – and in other open reports', async () => {
+  setToday('2027-05-01');
+  const apt = await mkApartment('51', 'היסטוריה', { fee: 22000, dueDay: 5, start: '2027-03-01' });
+  await runBilling('2027-05-01');
+  const mk = async (from: string, to: string, date: string, name: string) => {
+    const rep = clone(FICTIONAL_OCTOBER);
+    rep.periodFrom = from; rep.periodTo = to; rep.settlement = undefined; rep.credit = [];
+    rep.bank = [{ date, payer: 'דודה רחל ממציאה', bank: '10', branch: '100', account: '7777', amount: '220.00' }];
+    return uploadReport(ADMIN, { buffer: await makeSyntheticReport(rep), originalName: name });
+  };
+  const b1 = await mk('01/03/27', '31/03/27', '05/03/27', 'mar.pdf');
+  const b2 = await mk('01/04/27', '30/04/27', '05/04/27', 'apr.pdf'); // uploaded before anything was approved
+  const r1 = await one(pool, 'SELECT * FROM import_rows WHERE batch_id=$1', [b1]);
+  assert.notEqual(r1.match_kind, 'clear');
+  const mar = await one(pool, `SELECT id FROM charges WHERE apartment_id=$1 AND period='2027-03-01'`, [apt]);
+  await decideRow(ADMIN, r1.id, { action: 'new', apartmentId: apt, allocations: [{ chargeId: mar.id, amount: 22000 }] }); // no remember
+  await refreshProposals(pool);
+  const r2 = await one(pool, 'SELECT * FROM import_rows WHERE batch_id=$1', [b2]);
+  assert.equal(r2.match_kind, 'clear', 'the other open report updates too');
+  assert.equal(r2.apartment_id, apt);
+  const b3 = await mk('01/05/27', '31/05/27', '05/05/27', 'may.pdf');
+  const r3 = await one(pool, 'SELECT * FROM import_rows WHERE batch_id=$1', [b3]);
+  assert.equal(r3.match_kind, 'clear', 'a new report recognises the name immediately');
+});

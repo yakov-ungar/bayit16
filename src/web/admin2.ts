@@ -102,6 +102,7 @@ export function adminRoutes2(app: Express) {
       const b = await one(pool, 'SELECT * FROM import_batches WHERE id=$1', [intParam(req.params.id)]);
       if (!b) return res.status(404).send(page(req, 'לא נמצא', html`<h1>הייבוא לא נמצא</h1>`));
       const f = String(req.query.f || 'all');
+      await refreshProposals(pool, b.id); // always show matches based on everything learned so far
       const all = await q(pool, `SELECT r.*, a.number AS apt_number FROM import_rows r LEFT JOIN apartments a ON a.id=r.apartment_id WHERE r.batch_id=$1 ORDER BY r.id`, [b.id]);
       const rows = filterRows(all, f);
       const settle = await q(pool, 'SELECT * FROM import_settlement_lines WHERE batch_id=$1 ORDER BY id', [b.id]);
@@ -207,7 +208,7 @@ export function adminRoutes2(app: Express) {
       d = { action: 'new', apartmentId: intParam(req.body.apartmentId), allocations, replacesPaymentId: intParam(req.body.replaces) > 0 ? intParam(req.body.replaces) : null, note: req.body.note, remember };
     } else throw new UserError('פעולה לא מוכרת');
     await decideRow(actorOf(req), rid, d);
-    if (row?.batch_id) await refreshProposals(pool, row.batch_id); // other rows of the same payer now match
+    await refreshProposals(pool); // rows of the same payer – in this report and in any other open report – now match
     setFlash(res, { ok: remember ? 'השורה טופלה, והשם נשמר לדירה – בפעם הבאה יזוהה לבד' : 'השורה טופלה' });
     return `/admin/imports/${row?.batch_id}`;
   }));
