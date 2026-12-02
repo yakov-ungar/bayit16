@@ -12,7 +12,7 @@ import { monthSummary, monthlySeries } from '../services/reports.js';
 import { createApartment, updateApartment, archiveApartment, addResident, updateResident } from '../services/apartments.js';
 import { addAlias, removeAlias } from '../services/imports.js';
 import { createAssessment } from '../services/billing.js';
-import { page, html, raw, csrf, money, table, field, tag, options, empty, Raw, icon, kpi, actionsMenu, sectionNav, monthSelect, notFound, backLink } from './html.js';
+import { chargeDescription, page, html, raw, csrf, money, table, field, tag, options, empty, Raw, icon, kpi, actionsMenu, sectionNav, monthSelect, notFound, backLink } from './html.js';
 import { action, setFlash, SESSION_COOKIE, cookieOpts } from './app.js';
 import { requireAdmin, actorOf, intParam } from './guards.js';
 import { planBlock } from './resident.js';
@@ -85,7 +85,7 @@ export function adminRoutes(app: Express) {
         <div class="grid2">
           <div class="card"><h2>${icon('chart')} גבייה מול הוצאות · 6 חודשים</h2>
             <div class="chart" style="--n:${series.length}" role="img" aria-label="גרף גבייה והוצאות לפי חודש">${series.map((m) => html`<div class="col"><i style="height:${h(m.gross)}" title="נגבה ${(m.gross / 100).toLocaleString('en-US')}₪"></i><i class="exp" style="height:${h(m.expenses)}" title="הוצאות ${(m.expenses / 100).toLocaleString('en-US')}₪"></i></div>`)}</div>
-            <div class="chart-labels" style="--n:${series.length}">${series.map((m) => html`<span>${monthLabel(m.month).split(' ')[0]}</span>`)}</div>
+            <div class="chart-labels" style="--n:${series.length}">${series.map((m) => html`<span>${monthLabel(m.month, false)}</span>`)}</div>
             <div class="legend"><span>נגבה (ברוטו)</span><span class="exp">הוצאות</span></div>
             <table class="sr-only"><caption>גבייה והוצאות</caption>${series.map((m) => html`<tr><th>${monthLabel(m.month)}</th><td>${(m.gross / 100).toFixed(2)}</td><td>${(m.expenses / 100).toFixed(2)}</td></tr>`)}</table></div>
           <div class="card"><h2>${icon('bell')} משימות פתוחות</h2>${(tickets || staged || failedMail) ? html`<div class="tasklist">
@@ -148,7 +148,7 @@ export function adminRoutes(app: Express) {
           (SELECT ir.batch_id FROM import_rows ir WHERE ir.payment_id=p.id AND ir.status IN ('linked','posted') LIMIT 1) AS import_batch,
           p.amount - COALESCE((SELECT sum(x.amount) FROM allocations x WHERE x.payment_id=p.id AND x.reversed_at IS NULL),0) AS free
           FROM payments p LEFT JOIN receipts r ON r.payment_id=p.id WHERE p.apartment_id=$1 ORDER BY p.payment_date DESC, p.id DESC`, [id]);
-      const allocs = await q(pool, `SELECT x.*, c.description FROM allocations x JOIN charges c ON c.id=x.charge_id JOIN payments p ON p.id=x.payment_id WHERE p.apartment_id=$1 ORDER BY x.id`, [id]);
+      const allocs = await q(pool, `SELECT x.*, c.description, c.kind, c.period FROM allocations x JOIN charges c ON c.id=x.charge_id JOIN payments p ON p.id=x.payment_id WHERE p.apartment_id=$1 ORDER BY x.id`, [id]);
       const aliases = await q(pool, 'SELECT * FROM payer_aliases WHERE apartment_id=$1 AND removed_at IS NULL ORDER BY alias', [id]);
       const openList = charges.filter((c) => !c.voided_at && c.open > 0);
       const plans = await q(pool, 'SELECT * FROM debt_plans WHERE apartment_id=$1 ORDER BY id DESC', [id]);
@@ -166,7 +166,7 @@ export function adminRoutes(app: Express) {
         ${sectionNav([['#charges', 'חיובים'], ['#payments', 'תשלומים'], ['#plan', 'הסדר חוב'], ['#residents', 'דיירים'], ['#terms', 'תנאי חיוב'], ['#settings', 'שמות משלם והגדרות'], ['#log', 'יומן']])}
         ${planBlock(st.plan)}
         <div class="card" id="charges"><h2>חיובים</h2>${table([['#', 'opt'], 'תיאור', ['סוג', 'opt'], 'מועד', ['סכום', 'num'], ['פתוח', 'num'], 'מצב', ''], charges.map((c) => html`<tr>
-          <td>${c.id}</td><td>${c.description}${c.notes ? html`<br><small class="muted">${c.notes}</small>` : ''}</td><td>${KIND_LABEL[c.kind]}</td><td>${fmtDate(c.due_date)}</td><td class="num">${money(c.amount)}</td><td class="num">${c.voided_at ? '—' : money(c.open)}</td>
+          <td>${c.id}</td><td>${chargeDescription(c)}${c.notes ? html`<br><small class="muted">${c.notes}</small>` : ''}</td><td>${KIND_LABEL[c.kind]}</td><td>${fmtDate(c.due_date)}</td><td class="num">${money(c.amount)}</td><td class="num">${c.voided_at ? '—' : money(c.open)}</td>
           <td>${c.voided_at ? tag(`בוטל: ${c.void_reason}`, 'gray') : c.open === 0 ? tag('שולם', 'green') : c.plan_id ? tag('בהסדר', 'violet') : c.due_date < today() ? tag('בפיגור', 'red') : c.due_date === today() ? tag('היום', 'amber') : tag('עתידי', 'gray')}</td>
           <td>${!c.voided_at && c.open === c.amount && !c.plan_id ? actionsMenu(html`<form method="post" action="/admin/charges/${c.id}/void" data-confirm="לבטל את החיוב? הוא יישאר בהיסטוריה כמבוטל.">${csrf(req)}<label class="field"><span class="label">סיבת ביטול</span><input name="reason" required maxlength="120"></label><button class="danger">ביטול החיוב</button></form>`) : ''}</td></tr>`), 'אין חיובים')}
           <details><summary>הוספת חיוב ליתרת פתיחה / חיוב אחר</summary><form method="post" action="/admin/apartments/${id}/charges" class="stack">${csrf(req)}<div class="fields">
@@ -179,10 +179,10 @@ export function adminRoutes(app: Express) {
           return html`<tr><td>${p.id}</td><td>${fmtDate(p.payment_date)}<br><small class="muted">נרשם ${fmtDate(p.posted_on)}</small></td><td class="num">${money(p.amount)}</td>
           <td>${SOURCE_LABEL[p.source as keyof typeof SOURCE_LABEL]} · ${METHOD_LABEL[p.method as keyof typeof METHOD_LABEL]}${p.payer_name ? html`<br><small>${p.payer_name}</small>` : ''}${p.import_batch ? html`<br><a href="/admin/imports/${p.import_batch}">מאושר מדוח #${p.import_batch}</a>` : ''}${p.replaces_payment_id ? html`<br><small>מחליף תשלום #${p.replaces_payment_id}</small>` : ''}
             ${p.status === 'canceled' ? html`<br>${tag('לא שולם', 'red')} <small>${p.cancel_reason} · ${fmtDate(p.canceled_on)}</small>` : ''}</td>
-          <td><ul class="evidence">${pa.map((x) => html`<li>${x.description}: ${money(x.amount)}${x.reversed_at ? html` ${tag('בוטל', 'gray')} <small>${x.reverse_reason}</small>` : ''}${x.note ? html` <small>(${x.note})</small>` : ''}</li>`)}
-            ${p.status === 'active' && p.free > 0 ? html`<li>${tag(`זכות ${(p.free / 100).toFixed(2)}₪`, 'violet')}${openList.length ? html` <form method="post" action="/admin/payments/${p.id}/allocate" class="inline">${csrf(req)}<select name="chargeId">${options(openList.map((c) => [String(c.id), `${c.description} (${(c.open / 100).toFixed(2)}₪)`]))}</select> <input name="amount" size="6" inputmode="decimal" value="${toInput(Math.min(p.free, openList[0].open))}"> <button>שיוך</button></form>` : ''}</li>` : ''}</ul></td>
+          <td><ul class="evidence">${pa.map((x) => html`<li>${chargeDescription(x)}: ${money(x.amount)}${x.reversed_at ? html` ${tag('בוטל', 'gray')} <small>${x.reverse_reason}</small>` : ''}${x.note ? html` <small>(${x.note})</small>` : ''}</li>`)}
+            ${p.status === 'active' && p.free > 0 ? html`<li>${tag(`זכות ${(p.free / 100).toFixed(2)}₪`, 'violet')}${openList.length ? html` <form method="post" action="/admin/payments/${p.id}/allocate" class="inline">${csrf(req)}<select name="chargeId">${options(openList.map((c) => [String(c.id), `${chargeDescription(c)} (${(c.open / 100).toFixed(2)}₪)`]))}</select> <input name="amount" size="6" inputmode="decimal" value="${toInput(Math.min(p.free, openList[0].open))}"> <button>שיוך</button></form>` : ''}</li>` : ''}</ul></td>
           <td>${p.receipt_id ? html`<a href="/receipts/${p.receipt_id}.pdf" target="_blank" rel="noopener">${p.receipt_number}</a>${p.receipt_canceled ? html` ${tag('מבוטלת', 'red')}` : ''}` : ''}</td>
-          <td>${p.status === 'active' ? actionsMenu(html`${pa.filter((x) => !x.reversed_at).map((x) => html`<form method="post" action="/admin/allocations/${x.id}/reverse" data-confirm="לבטל את השיוך? הסכום יחזור להיות זכות של הדירה.">${csrf(req)}<input type="hidden" name="reason" value="תיקון שיוך"><button class="ghost small">ביטול שיוך: ${x.description}</button></form>`)}<form method="post" action="/admin/payments/${p.id}/cancel" data-confirm="לסמן שהתשלום לא התקבל? השיוכים יבוטלו, הקבלה תסומן כמבוטלת, והחיובים יחזרו להיות פתוחים.">${csrf(req)}<p>הכסף לא הגיע? השיוכים יבוטלו והקבלה תסומן כמבוטלת (ולא תימחק).</p><label class="field"><span class="label">סיבה (חובה)</span><input name="reason" required maxlength="160"></label><button class="danger">סימון "לא שולם"</button></form>`)
+          <td>${p.status === 'active' ? actionsMenu(html`${pa.filter((x) => !x.reversed_at).map((x) => html`<form method="post" action="/admin/allocations/${x.id}/reverse" data-confirm="לבטל את השיוך? הסכום יחזור להיות זכות של הדירה.">${csrf(req)}<input type="hidden" name="reason" value="תיקון שיוך"><button class="ghost small">ביטול שיוך: ${chargeDescription(x)}</button></form>`)}<form method="post" action="/admin/payments/${p.id}/cancel" data-confirm="לסמן שהתשלום לא התקבל? השיוכים יבוטלו, הקבלה תסומן כמבוטלת, והחיובים יחזרו להיות פתוחים.">${csrf(req)}<p>הכסף לא הגיע? השיוכים יבוטלו והקבלה תסומן כמבוטלת (ולא תימחק).</p><label class="field"><span class="label">סיבה (חובה)</span><input name="reason" required maxlength="160"></label><button class="danger">סימון "לא שולם"</button></form>`)
             : html`<a class="btn small" href="/admin/apartments/${id}/pay?replaces=${p.id}&amount=${toInput(p.amount)}">רישום תשלום חלופי</a>`}</td></tr>`;
         }), 'עדיין לא נרשמו תשלומים')}</div>
 
@@ -190,7 +190,7 @@ export function adminRoutes(app: Express) {
           <td>${p.canceled_at ? tag(`בוטל: ${p.cancel_reason}`, 'gray') : tag('פעיל', 'green')}</td><td>${!p.canceled_at ? actionsMenu(html`<form method="post" action="/admin/plans/${p.id}/cancel" data-confirm="לבטל את ההסדר? החיובים יחזרו להיחשב לפי מועדם המקורי.">${csrf(req)}<label class="field"><span class="label">סיבה</span><input name="reason" required></label><button class="danger">ביטול ההסדר</button></form>`) : ''}</td></tr>`)) : ''}
           ${openList.filter((c) => !c.plan_id).length ? html`<details><summary>${icon('plus')} יצירת הסדר חוב לחיובים קיימים</summary><form method="post" action="/admin/apartments/${id}/plans" class="stack">${csrf(req)}
             <p>ההסדר פורס מחדש חוב שכבר רשום – הקרן אינה נרשמת פעמיים. לחוב היסטורי שאינו רשום יש להוסיף קודם "יתרת פתיחה".</p>
-            <fieldset style="border:0;padding:0"><legend>חיובים בהסדר</legend>${openList.filter((c) => !c.plan_id && c.kind !== 'dues' || (c.kind === 'dues' && c.due_date < today() && !c.plan_id)).map((c) => html`<label class="check"><input type="checkbox" name="chargeIds" value="${c.id}" ${c.kind === 'opening' ? raw('checked') : ''}> ${c.description} · ${money(c.open)} · ${fmtDate(c.due_date)}</label>`)}</fieldset>
+            <fieldset style="border:0;padding:0"><legend>חיובים בהסדר</legend>${openList.filter((c) => !c.plan_id && c.kind !== 'dues' || (c.kind === 'dues' && c.due_date < today() && !c.plan_id)).map((c) => html`<label class="check"><input type="checkbox" name="chargeIds" value="${c.id}" ${c.kind === 'opening' ? raw('checked') : ''}> ${chargeDescription(c)} · ${money(c.open)} · ${fmtDate(c.due_date)}</label>`)}</fieldset>
             <div class="fields">${field('שם ההסדר', html`<input name="title" value="הסדר חוב" maxlength="80">`)}${field('תשלום חודשי (₪)', html`<input name="installment" required inputmode="decimal">`)}
             ${field('מועד תשלום ראשון', html`<input type="date" name="firstDue" required value="${today()}">`)}${field('גבייה', html`<select name="mode">${options([['automatic', 'יחד עם ההסדר האוטומטי'], ['manual', 'ידנית']], t0?.collection_mode)}</select>`)}</div>
             ${field('הערות', html`<input name="notes" maxlength="200">`)}<div class="actions"><button class="primary">יצירת הסדר</button></div></form></details>` : (!plans.length ? empty('אין חיובים פתוחים להסדר') : '')}</div>
@@ -303,7 +303,7 @@ export function adminRoutes(app: Express) {
               ${field('מתי היה צריך לשלם', html`<input type="date" name="dueDate" required value="${today()}">`, 'בתשלומים – המועדים נקבעים בשלב 2')}</div>
             ${field('מקור / תיעוד', html`<input name="notes" maxlength="300" placeholder="למשל: לפי דף חשבון של הוועד הקודם מיום …">`, 'חובה לחוב קודם – כדי שיהיה ברור מאיפה הגיע הסכום')}
             ${open.length ? html`<details class="card sub"><summary>${icon('plus')} לכלול גם חיובים פתוחים קיימים של הדירה (${open.length} · ${money(open.reduce((x, c) => x + c.open, 0))})</summary>
-              <p class="muted">רק בתשלומים. החיובים לא נרשמים פעמיים – הם פשוט נפרסים לפי ההסדר.</p><div class="option-cards">${open.map((c) => html`<label class="check option"><input type="checkbox" name="include" value="${c.id}" data-open="${(c.open / 100).toFixed(2)}"> ${c.description} · ${money(c.open)} · ${fmtDate(c.due_date)}</label>`)}</div></details>` : ''}</div>
+              <p class="muted">רק בתשלומים. החיובים לא נרשמים פעמיים – הם פשוט נפרסים לפי ההסדר.</p><div class="option-cards">${open.map((c) => html`<label class="check option"><input type="checkbox" name="include" value="${c.id}" data-open="${(c.open / 100).toFixed(2)}"> ${chargeDescription(c)} · ${money(c.open)} · ${fmtDate(c.due_date)}</label>`)}</div></details>` : ''}</div>
           <div class="card step"><h2><span class="stepnum">2</span>איך החוב ישולם?</h2>
             <div class="seg" role="radiogroup" aria-label="אופן התשלום">
               <label><input type="radio" name="pay" value="once" data-pay>${icon('coins')}<span>בבת אחת<small>במועד שנקבע בשלב 1</small></span></label>
@@ -377,8 +377,8 @@ export function adminRoutes(app: Express) {
             <p class="muted">המערכת מחלקת לבד: החוב הישן קודם, ובהסדר רק תשלומים שמועדם הגיע. חיוב מיוחד – רק אם תבחרו. מה שנשאר נשמר כזכות לדירה.</p>
             ${table(['חיוב', 'מועד', ['פתוח', 'num'], 'סכום לשיוך (₪)'], charges.map((c) => {
               const sg = sug.allocations.find((x) => x.chargeId === c.id);
-              return html`<tr><td>${c.description} ${c.plan_id ? tag('בהסדר', 'violet') : ''} ${c.kind === 'special' ? tag('חיוב מיוחד', 'amber') : ''}</td><td>${fmtDate(c.due_date)}</td><td class="num">${money(c.open)}</td>
-                <td><div class="alloc-cell"><input data-alloc name="alloc_${c.id}" inputmode="decimal" value="${sg ? toInput(sg.amount) : ''}" aria-label="סכום לשיוך ל${c.description}" placeholder="0"><button type="button" class="btn ghost small" data-fill="${toInput(c.open)}" aria-label="לשייך את כל ${c.description}">מלא</button></div></td></tr>`;
+              return html`<tr><td>${chargeDescription(c)} ${c.plan_id ? tag('בהסדר', 'violet') : ''} ${c.kind === 'special' ? tag('חיוב מיוחד', 'amber') : ''}</td><td>${fmtDate(c.due_date)}</td><td class="num">${money(c.open)}</td>
+                <td><div class="alloc-cell"><input data-alloc name="alloc_${c.id}" inputmode="decimal" value="${sg ? toInput(sg.amount) : ''}" aria-label="סכום לשיוך ל${chargeDescription(c)}" placeholder="0"><button type="button" class="btn ghost small" data-fill="${toInput(c.open)}" aria-label="לשייך את כל ${chargeDescription(c)}">מלא</button></div></td></tr>`;
             }), 'אין חיובים פתוחים – כל הסכום יישמר כזכות (מקדמה)')}
             <div class="split-bar"><p id="split-sum" aria-live="polite"></p><button type="button" class="btn ghost small" data-auto-split>${icon('history')}<span>חלוקה אוטומטית מחדש</span></button></div></div>
           <div class="sticky-actions"><button class="primary big">${icon('check')}<span>רישום והפקת קבלה</span></button><a class="btn" href="/admin/apartments/${id}">ביטול</a></div></form>`));
