@@ -502,3 +502,6 @@ a.list-item:hover { border-color: var(--brand); }
 .plan-preview b { font-size: 1.05rem; }
 [data-plan-fields][hidden], [data-by][hidden], .plan-preview[hidden] { display: none !important; }
 .seg label > .ico { flex: none; }
+.check.option.remember { background: var(--green-soft); border-color: color-mix(in srgb, var(--green) 35%, var(--line)); color: var(--ink); margin: .2rem 0 .4rem; }
+.alloc-cell .btn { white-space: nowrap; flex: none; }
+.alloc-cell input { min-width: 0; }

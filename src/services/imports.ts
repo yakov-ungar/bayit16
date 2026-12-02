@@ -199,8 +199,8 @@ export async function refreshProposals(db: PoolClient | typeof pool, batchId?: n
 // ------------------------------------------------------------------ decisions
 
 export type Decision =
-  | { action: 'link'; paymentId: number; note?: string }
-  | { action: 'new'; apartmentId: number; allocations: { chargeId: number; amount: number }[]; replacesPaymentId?: number | null; note?: string }
+  | { action: 'link'; paymentId: number; note?: string; remember?: boolean }
+  | { action: 'new'; apartmentId: number; allocations: { chargeId: number; amount: number }[]; replacesPaymentId?: number | null; note?: string; remember?: boolean }
   | { action: 'reverse'; paymentId: number; note?: string }
   | { action: 'skip'; note: string }
   | { action: 'defer'; note?: string };
@@ -237,6 +237,11 @@ export async function decideRow(actor: Actor, rowId: number, d: Decision) {
       if (!d.note?.trim()) throw new UserError('יש לציין סיבה לדילוג');
       status = 'skipped';
     } else { status = 'deferred'; }
+    // Learn from the decision: next time this payer name is recognised for the same apartment automatically.
+    if ((d.action === 'link' || d.action === 'new') && d.remember) {
+      const aptId = d.action === 'new' ? d.apartmentId : (await one(c, 'SELECT apartment_id FROM payments WHERE id=$1', [paymentId]))!.apartment_id;
+      await rememberPayer(c, actor, aptId, row.payer_name, `נלמד מאישור שורה בייבוא #${row.batch_id}`);
+    }
     await q(c, `UPDATE import_rows SET status=$2, payment_id=$3, decision_note=$4, decided_by=$5, decided_at=now(), apartment_id=COALESCE($6, apartment_id) WHERE id=$1`,
       [rowId, status, paymentId, (d as any).note ?? null, adminId(actor), d.action === 'new' ? d.apartmentId : null]);
     await audit(c, actor, `import.row.${d.action}`, 'import', row.batch_id, { rowId, rowKey: row.row_key, paymentId, decision: d });
@@ -263,6 +268,19 @@ export async function bulkConfirmClear(actor: Actor, batchId: number) {
   }
   await refreshProposals(pool, batchId);
   return { ok, failed };
+}
+
+/** Saves a payer name for an apartment unless it is already known (as a resident or alias) – or belongs elsewhere. */
+export async function rememberPayer(db: Db, actor: Actor, apartmentId: number, payerName: string | null, note: string): Promise<'saved' | 'known' | 'conflict' | 'empty'> {
+  const norm = nameKey(payerName);
+  if (!norm) return 'empty';
+  const res = await q(db, `SELECT full_name FROM residents WHERE apartment_id=$1`, [apartmentId]);
+  if (res.some((r) => nameKey(r.full_name) === norm)) return 'known';
+  const ex = await one(db, 'SELECT apartment_id FROM payer_aliases WHERE alias_norm=$1 AND removed_at IS NULL', [norm]);
+  if (ex) return ex.apartment_id === apartmentId ? 'known' : 'conflict';
+  await q(db, 'INSERT INTO payer_aliases (apartment_id, alias, alias_norm, note, confirmed_by) VALUES ($1,$2,$3,$4,$5)', [apartmentId, String(payerName).trim(), norm, note, adminId(actor)]);
+  await audit(db, actor, 'alias.add', 'apartment', apartmentId, { alias: payerName, learned: true });
+  return 'saved';
 }
 
 export async function addAlias(actor: Actor, apartmentId: number, alias: string, note?: string) {

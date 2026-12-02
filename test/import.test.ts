@@ -267,3 +267,28 @@ test('report confirming a payment previously marked "not paid" requires an expli
   assert.ok(rep2.replaces_receipt_id);
   await refreshProposals(pool);
 });
+
+test('a payer name assigned once is remembered: the next row with that name matches automatically', async () => {
+  setToday('2027-03-01');
+  const apt = await mkApartment('50', 'זיכרון', { fee: 22000, dueDay: 5, start: '2027-01-01' });
+  await mkResident(apt, 'דוד זיכרון', null);
+  await runBilling('2027-03-01');
+  const rep = clone(FICTIONAL_OCTOBER);
+  rep.periodFrom = '01/02/27'; rep.periodTo = '28/02/27'; rep.settlement = undefined;
+  rep.bank = [{ date: '05/02/27', payer: 'סבתא חנה בדויה', bank: '10', branch: '100', account: '5555', amount: '220.00' }];
+  rep.credit = [{ date: '06/02/27', payer: 'סבתא חנה בדויה', card4: '1111', expiry: '0130', amount: '220.00' }];
+  const batchId = await uploadReport(ADMIN, { buffer: await makeSyntheticReport(rep), originalName: 'feb.pdf' });
+  const rows = await q(pool, 'SELECT * FROM import_rows WHERE batch_id=$1 ORDER BY id', [batchId]);
+  assert.ok(rows.every((r) => r.match_kind !== 'clear'), 'unknown relative at first');
+  const jan = await one(pool, `SELECT id FROM charges WHERE apartment_id=$1 AND period='2027-01-01'`, [apt]);
+  await decideRow(ADMIN, rows[0].id, { action: 'new', apartmentId: apt, allocations: [{ chargeId: jan.id, amount: 22000 }], remember: true });
+  await refreshProposals(pool, batchId);
+  const second = await one(pool, 'SELECT * FROM import_rows WHERE id=$1', [rows[1].id]);
+  assert.equal(second.match_kind, 'clear');
+  assert.equal(second.apartment_id, apt);
+  assert.equal((await q(pool, `SELECT id FROM payer_aliases WHERE apartment_id=$1 AND removed_at IS NULL`, [apt])).length, 1);
+  // remembering again is a no-op; a resident's own exact name is never saved as an alias
+  const { rememberPayer } = await import('../src/services/imports.js');
+  assert.equal(await rememberPayer(pool, ADMIN, apt, 'בדויה חנה סבתא', 'x'), 'known');
+  assert.equal(await rememberPayer(pool, ADMIN, apt, 'זיכרון דוד', 'x'), 'known');
+});

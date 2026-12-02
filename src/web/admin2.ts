@@ -157,6 +157,9 @@ export function adminRoutes2(app: Express) {
       const sug = new Map<number, number>((r.proposal?.allocations || []).filter(() => aptId === r.apartment_id).map((a: any) => [a.chargeId, a.amount]));
       const st = aptId ? await apartmentStatus(pool, aptId) : null;
       const h = headline(r);
+      const aptRow = aptId ? apts.find((x) => x.id === aptId) : null;
+      const knownName = r.match_kind === 'clear' && r.apartment_id === aptId;
+      const rememberBox = aptRow && r.payer_name && !knownName ? html`<label class="check option remember"><input type="checkbox" name="remember" checked> לזכור ש״${r.payer_name}״ משלם/ת עבור דירה ${aptRow.number} – בדוחות הבאים זה יזוהה לבד</label>` : '';
       const samePays = pays.filter((p) => p.status === 'active' && p.amount === r.amount_ils);
       res.send(page(req, 'טיפול בשורת דוח', html`<a class="back" href="/admin/imports/${r.batch_id}">${icon('arrow')}<span>חזרה לייבוא #${r.batch_id}</span></a>
         <div class="heading"><div><h1>${r.payer_name || 'משלם לא ידוע'} · ${money(r.amount_ils)}</h1><p>${fmtDate(r.payment_date)} · ${r.section === 'bank' ? 'הוראת קבע' : 'אשראי'}${r.purpose ? ` · "${r.purpose}"` : ''}</p></div></div>
@@ -176,14 +179,14 @@ export function adminRoutes2(app: Express) {
           <div class="choice ${r.proposal?.action === 'link' ? 'recommended' : ''}"><h3>${icon('check')} התשלום כבר רשום אצלי ${r.proposal?.action === 'link' ? tag('מומלץ', 'green') : ''}</h3><p class="muted">קישור בלבד – לא נוספת הכנסה ולא קבלה.</p>
             ${samePays.length ? html`<form method="post" action="/admin/import-rows/${r.id}" class="stack">${csrf(req)}<input type="hidden" name="action" value="link">
             ${samePays.map((p) => html`<label class="check option"><input type="radio" name="paymentId" value="${p.id}" required ${r.proposal?.paymentId === p.id ? raw('checked') : ''}> <b>${money(p.amount)}</b> · ${fmtDate(p.payment_date)} · ${p.source === 'automatic' ? 'אוטומטי' : p.source === 'manual' ? 'ידני' : 'ייבוא'} · #${p.id}</label>`)}
-            <button class="${r.proposal?.action === 'link' ? 'primary' : ''}">קישור לתשלום שנבחר</button></form>` : html`<p class="muted">אין בדירה תשלום רשום באותו סכום.</p>`}</div>
+            ${rememberBox}<button class="${r.proposal?.action === 'link' ? 'primary' : ''}">קישור לתשלום שנבחר</button></form>` : html`<p class="muted">אין בדירה תשלום רשום באותו סכום.</p>`}</div>
           <div class="choice ${r.proposal?.action === 'new' || r.proposal?.action === 'replacement' ? 'recommended' : ''}"><h3>${icon('plus')} זה כסף חדש – לרשום תשלום ${r.proposal?.action === 'new' || r.proposal?.action === 'replacement' ? tag('מומלץ', 'green') : ''}</h3>
             <p class="muted">${st && st.plan ? 'הדירה בהסדר חוב. ' : ''}החלוקה המוצעת כבר ממולאת. חיוב מיוחד – רק אם בטוחים. מה שלא משויך נשמר כזכות.</p>
             <form method="post" action="/admin/import-rows/${r.id}" class="stack" id="split">${csrf(req)}<input type="hidden" name="action" value="new"><input type="hidden" name="apartmentId" value="${aptId}"><input type="hidden" id="amount" value="${(r.amount_ils / 100).toFixed(2)}">
               ${r.proposal?.canceledPaymentId ? html`<label class="check option"><input type="checkbox" name="replaces" value="${r.proposal.canceledPaymentId}" checked> זהו תשלום חלופי לתשלום #${r.proposal.canceledPaymentId} שסומן "לא שולם"</label>` : ''}
               ${table(['חיוב', 'מועד', ['פתוח', 'num'], 'סכום לשיוך (₪)'], charges.map((c) => html`<tr><td>${chargeDescription(c)} ${c.plan_id ? tag('בהסדר', 'violet') : ''}${c.kind === 'special' ? tag('חיוב מיוחד', 'amber') : ''}</td><td>${fmtDate(c.due_date)}</td><td class="num">${money(c.open)}</td>
                 <td><div class="alloc-cell"><input data-alloc name="alloc_${c.id}" inputmode="decimal" placeholder="0" value="${sug.get(c.id) ? (sug.get(c.id)! / 100).toFixed(2) : ''}"><button type="button" class="btn ghost small" data-fill="${(c.open / 100).toFixed(2)}">מלא</button></div></td></tr>`), 'אין חיובים פתוחים – הכל יישמר כזכות')}
-              <div class="split-bar"><p id="split-sum"></p></div>${field('הערה (לא חובה)', html`<input name="note" maxlength="200">`)}<button class="${r.proposal?.action === 'link' ? '' : 'primary'}">רישום תשלום והפקת קבלה</button></form></div>`}</div>` : ''}
+              <div class="split-bar"><p id="split-sum"></p></div>${field('הערה (לא חובה)', html`<input name="note" maxlength="200">`)}${rememberBox}<button class="${r.proposal?.action === 'link' ? '' : 'primary'}">רישום תשלום והפקת קבלה</button></form></div>`}</div>` : ''}
         <details class="card"><summary>${icon('more')} לא עכשיו – דילוג או דחייה</summary><div class="actions"><form method="post" action="/admin/import-rows/${r.id}" class="actions">${csrf(req)}<input type="hidden" name="action" value="skip"><input name="note" required placeholder="סיבת דילוג (חובה)" maxlength="160"><button>דילוג על השורה</button></form>
           <form method="post" action="/admin/import-rows/${r.id}">${csrf(req)}<input type="hidden" name="action" value="defer"><button>דחייה לבדיקה מאוחרת</button></form></div></details>`));
     } catch (e) { next(e); }
@@ -193,17 +196,19 @@ export function adminRoutes2(app: Express) {
     const row = await one(pool, 'SELECT batch_id FROM import_rows WHERE id=$1', [rid]);
     const a = String(req.body.action);
     let d: Decision;
-    if (a === 'link') d = { action: 'link', paymentId: intParam(req.body.paymentId) };
+    const remember = req.body.remember === 'on';
+    if (a === 'link') d = { action: 'link', paymentId: intParam(req.body.paymentId), remember };
     else if (a === 'reverse') d = { action: 'reverse', paymentId: intParam(req.body.paymentId) };
     else if (a === 'skip') d = { action: 'skip', note: String(req.body.note || '') };
     else if (a === 'defer') d = { action: 'defer' };
     else if (a === 'new') {
       const allocations: { chargeId: number; amount: number }[] = [];
       for (const [k, v] of Object.entries(req.body)) if (k.startsWith('alloc_') && String(v).trim()) { const x = parseShekels(v); if (x === null || x < 0) throw new UserError('סכום שיוך לא תקין'); if (x) allocations.push({ chargeId: Number(k.slice(6)), amount: x }); }
-      d = { action: 'new', apartmentId: intParam(req.body.apartmentId), allocations, replacesPaymentId: intParam(req.body.replaces) > 0 ? intParam(req.body.replaces) : null, note: req.body.note };
+      d = { action: 'new', apartmentId: intParam(req.body.apartmentId), allocations, replacesPaymentId: intParam(req.body.replaces) > 0 ? intParam(req.body.replaces) : null, note: req.body.note, remember };
     } else throw new UserError('פעולה לא מוכרת');
     await decideRow(actorOf(req), rid, d);
-    setFlash(res, { ok: 'השורה טופלה' });
+    if (row?.batch_id) await refreshProposals(pool, row.batch_id); // other rows of the same payer now match
+    setFlash(res, { ok: remember ? 'השורה טופלה, והשם נשמר לדירה – בפעם הבאה יזוהה לבד' : 'השורה טופלה' });
     return `/admin/imports/${row?.batch_id}`;
   }));
 
