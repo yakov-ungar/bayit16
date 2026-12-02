@@ -237,7 +237,7 @@ td .evidence { margin: 0; }
 td small, td pre { overflow-wrap: anywhere; }
 @container (max-width: 860px) {
   table.rtable, table.rtable tbody, table.rtable tr, table.rtable td { display: block; width: 100%; }
-  table.rtable thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  table.rtable thead { display: block; position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
   table.rtable tr { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: .55rem .85rem; margin-bottom: .6rem; box-shadow: var(--shadow); }
   .card table.rtable tr { box-shadow: none; background: var(--surface-2); }
   table.rtable td { position: relative; border: 0; padding: .45rem 0; padding-inline-start: min(38%, 9.5rem); min-height: 2.2rem; overflow-wrap: anywhere; }
@@ -254,7 +254,7 @@ td small, td pre { overflow-wrap: anywhere; }
 @supports not (container-type: inline-size) {
   @media (max-width: 1023px) {
   table.rtable, table.rtable tbody, table.rtable tr, table.rtable td { display: block; width: 100%; }
-  table.rtable thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  table.rtable thead { display: block; position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
   table.rtable tr { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: .55rem .85rem; margin-bottom: .6rem; box-shadow: var(--shadow); }
   .card table.rtable tr { box-shadow: none; background: var(--surface-2); }
   table.rtable td { position: relative; border: 0; padding: .45rem 0; padding-inline-start: min(38%, 9.5rem); min-height: 2.2rem; overflow-wrap: anywhere; }
@@ -505,3 +505,34 @@ a.list-item:hover { border-color: var(--brand); }
 .check.option.remember { background: var(--green-soft); border-color: color-mix(in srgb, var(--green) 35%, var(--line)); color: var(--ink); margin: .2rem 0 .4rem; }
 .alloc-cell .btn { white-space: nowrap; flex: none; }
 .alloc-cell input { min-width: 0; }
+
+/* dashboard chart v2: amounts on the bars, monthly difference above each pair */
+.chart-card { margin-bottom: 1rem; }
+.chart2 { container-type: inline-size; display: grid; grid-template-columns: repeat(var(--n, 6), minmax(0, 1fr)); gap: clamp(.3rem, 2vw, 1.25rem); height: 250px; padding: .25rem .25rem 0; border-bottom: 1px solid var(--line); background: repeating-linear-gradient(to top, transparent 0 49px, var(--line) 49px 50px); }
+.chart2 .ccol { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; min-width: 0; height: 100%; }
+.chart2 .bars { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 5px; min-height: 0; }
+.chart2 .bar { position: relative; flex: 0 1 46%; max-width: 64px; height: var(--h); border-radius: 7px 7px 2px 2px; display: flex; justify-content: center; }
+.chart2 .bar.inc { background: var(--brand); color: #fff; }
+.chart2 .bar.exp { background: color-mix(in srgb, var(--amber) 65%, var(--surface)); color: #3b2a07; }
+.chart2 .bar span { padding-top: 5px; font-size: .74rem; font-weight: 800; white-space: nowrap; line-height: 1; font-variant-numeric: tabular-nums; }
+.chart2 .bar.out span { position: absolute; bottom: calc(100% + 4px); padding: 0; color: var(--ink); }
+.chart2 .diff { flex: none; margin-bottom: .45rem; padding: .18rem .5rem; border-radius: 999px; font-size: .74rem; font-weight: 800; white-space: nowrap; direction: ltr; font-variant-numeric: tabular-nums; }
+.chart2 .diff.pos { background: var(--green-soft); color: var(--green); }
+.chart2 .diff.neg { background: var(--red-soft); color: var(--red); }
+.chart2 .diff.zero { background: var(--gray-soft); color: var(--muted); }
+.chart-card .chart-labels { gap: clamp(.3rem, 2vw, 1.25rem); }
+.legend span.dif::before { background: linear-gradient(90deg, var(--green) 50%, var(--red) 50%); }
+/* narrow charts: amounts read sideways inside the bars, the difference badge shrinks */
+@container (max-width: 620px) {
+  .chart2 .bar span { writing-mode: vertical-rl; transform: rotate(180deg); padding: 0 0 5px; font-size: .7rem; align-self: flex-start; }
+  .chart2 .bar.out span { transform: rotate(180deg); padding: 0; }
+  .chart2 .diff { font-size: .64rem; padding: .12rem .3rem; }
+}
+.chart2 .diff .short { display: none; }
+@container (max-width: 380px) {
+  .chart2 { gap: .2rem; }
+  .chart2 .diff { max-width: 100%; font-size: .62rem; padding: .12rem .25rem; }
+  .chart2 .diff .long { display: none; }
+  .chart2 .diff .short { display: inline; }
+  .chart2 .bars { gap: 2px; }
+}

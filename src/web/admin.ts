@@ -25,6 +25,7 @@ export const shekels = (v: unknown, label = 'סכום') => {
 };
 export const reqDate = (v: unknown, label = 'תאריך') => { if (!isIsoDate(v)) throw new UserError(`${label} לא תקין`); return v as string; };
 const toInput = (agorot: number) => (agorot / 100).toFixed(2);
+const shekelsRound = (agorot: number) => `₪${Math.round(agorot / 100).toLocaleString('en-US')}`;
 const METHODS: [string, string][] = Object.entries(METHOD_LABEL);
 
 function statusTag(s: any) {
@@ -82,12 +83,19 @@ export function adminRoutes(app: Express) {
           ${kpi('יתרה בפיגור', money(s.overdueTotal), `${s.overdueCount} דירות בפיגור`, { icon: 'alert', tone: s.overdueTotal ? 'bad' : 'good' })}
           ${kpi('דירות מעודכנות', String(s.currentCount), `מתוכן ${s.planCurrent} עומדות בהסדר`, { icon: 'check', tone: 'good' })}
         </div>
-        <div class="grid2">
-          <div class="card"><h2>${icon('chart')} גבייה מול הוצאות · 6 חודשים</h2>
-            <div class="chart" style="--n:${series.length}" role="img" aria-label="גרף גבייה והוצאות לפי חודש">${series.map((m) => html`<div class="col"><i style="height:${h(m.gross)}" title="נגבה ${(m.gross / 100).toLocaleString('en-US')}₪"></i><i class="exp" style="height:${h(m.expenses)}" title="הוצאות ${(m.expenses / 100).toLocaleString('en-US')}₪"></i></div>`)}</div>
+        <div class="chart-row">
+          <div class="card chart-card"><h2>${icon('chart')} גבייה מול הוצאות · 6 חודשים</h2>
+            <div class="chart2" style="--n:${series.length}" role="img" aria-label="גרף גבייה והוצאות לפי חודש, עם ההפרש בכל חודש">${series.map((m) => {
+              const net = m.gross - m.expenses;
+              const bar = (v: number, cls: string, name: string) => { const pct = Math.round((v / maxV) * 100); return html`<div class="bar ${cls} ${pct < 30 ? 'out' : ''}" style="--h:${Math.max(pct, v ? 2 : 1)}%" title="${name} ${shekelsRound(v)}">${v ? html`<span>${shekelsRound(v)}</span>` : ''}</div>`; };
+              return html`<div class="ccol"><div class="diff ${net > 0 ? 'pos' : net < 0 ? 'neg' : 'zero'}" title="הפרש: נגבה פחות הוצאות"><span class="long">${net > 0 ? '+' : net < 0 ? '−' : ''}${shekelsRound(Math.abs(net))}</span><span class="short">${net > 0 ? '+' : net < 0 ? '−' : ''}${Math.round(Math.abs(net) / 100)}</span></div>
+                <div class="bars">${bar(m.gross, 'inc', 'נגבה')}${bar(m.expenses, 'exp', 'הוצאות')}</div></div>`;
+            })}</div>
             <div class="chart-labels" style="--n:${series.length}">${series.map((m) => html`<span>${monthLabel(m.month, false)}</span>`)}</div>
-            <div class="legend"><span>נגבה (ברוטו)</span><span class="exp">הוצאות</span></div>
-            <table class="sr-only"><caption>גבייה והוצאות</caption>${series.map((m) => html`<tr><th>${monthLabel(m.month)}</th><td>${(m.gross / 100).toFixed(2)}</td><td>${(m.expenses / 100).toFixed(2)}</td></tr>`)}</table></div>
+            <div class="legend"><span>נגבה (ברוטו)</span><span class="exp">הוצאות</span><span class="dif">הפרש = נגבה פחות הוצאות</span></div>
+            <div class="sr-only"><table><caption>גבייה, הוצאות והפרש</caption>${series.map((m) => html`<tr><th>${monthLabel(m.month)}</th><td>${(m.gross / 100).toFixed(2)}</td><td>${(m.expenses / 100).toFixed(2)}</td><td>${((m.gross - m.expenses) / 100).toFixed(2)}</td></tr>`)}</table></div></div>
+        </div>
+        <div class="grid2">
           <div class="card"><h2>${icon('bell')} משימות פתוחות</h2>${(tickets || staged || failedMail) ? html`<div class="tasklist">
             ${staged ? html`<a class="task" href="/admin/imports">${icon('import')}<span><b>${staged} שורות דוח</b> ממתינות לבדיקה</span></a>` : ''}
             ${tickets ? html`<a class="task" href="/admin/tickets">${icon('message')}<span><b>${tickets} פניות</b> פתוחות</span></a>` : ''}
