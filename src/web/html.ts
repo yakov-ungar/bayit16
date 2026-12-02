@@ -88,7 +88,7 @@ function head(title: string): Raw {
 <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/static/icons/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
 <link rel="preload" href="/static/fonts/heebo-hebrew-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-<title>${title} · בית 16</title><link rel="stylesheet" href="/static/app.css?v=8"></head>`;
+<title>${title} · בית 16</title><link rel="stylesheet" href="/static/app.css?v=9"></head>`;
 }
 const brand = html`<div class="brand"><span class="mark" aria-hidden="true">16</span><div><b>בית 16</b><small>יהודה המכבי 16 · כניסה ג׳</small></div></div>`;
 
