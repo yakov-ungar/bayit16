@@ -536,3 +536,46 @@ a.list-item:hover { border-color: var(--brand); }
   .chart2 .diff .short { display: inline; }
   .chart2 .bars { gap: 2px; }
 }
+/* debt management */
+.debtors { display: grid; gap: 1rem; margin-bottom: 1rem; }
+@media (min-width: 1100px) { .debtors { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; } }
+.card.debtor { margin: 0; border-inline-start: 5px solid var(--line-strong); display: grid; gap: .85rem; }
+.card.debtor.late, .card.debtor.plan_late { border-inline-start-color: var(--red); }
+.card.debtor.plan_ok { border-inline-start-color: var(--green); }
+.card.debtor.no_plan { border-inline-start-color: var(--amber); }
+.debtor-head { display: flex; justify-content: space-between; align-items: flex-start; gap: .75rem; flex-wrap: wrap; }
+.debtor-head h2 { margin: 0 0 .35rem; font-size: 1.08rem; }
+.debtor-head h2 a { color: inherit; text-decoration: none; } .debtor-head h2 a:hover { text-decoration: underline; }
+.debtor-total { text-align: end; display: grid; } .debtor-total small { color: var(--muted); font-size: .78rem; } .debtor-total b { font-size: 1.45rem; line-height: 1.15; }
+.debtor-nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: .5rem; }
+.debtor-nums > div { background: var(--surface-2); border-radius: 12px; padding: .55rem .75rem; display: grid; gap: .1rem; min-width: 0; }
+.debtor-nums small { color: var(--muted); font-size: .76rem; } .debtor-nums b { font-size: 1rem; overflow-wrap: anywhere; }
+.debtor-nums .bad b { color: var(--red); } .debtor-nums .good b { color: var(--green); }
+.plan-box { border: 1px solid var(--line); border-radius: 14px; padding: .8rem .9rem; display: grid; gap: .55rem; }
+.plan-top { display: flex; justify-content: space-between; gap: .5rem; flex-wrap: wrap; align-items: center; }
+.plan-top b { display: inline-flex; align-items: center; gap: .35rem; }
+.plan-line { margin: 0; display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; justify-content: space-between; font-size: .92rem; }
+.dl.compact { gap: .25rem 1rem; font-size: .92rem; }
+.loose h3 { margin: 0 0 .45rem; font-size: .95rem; }
+.chips { list-style: none; margin: 0 0 .4rem; padding: 0; display: flex; flex-wrap: wrap; gap: .4rem; }
+.chips li { background: var(--red-soft); color: var(--ink); border-radius: 999px; padding: .3rem .75rem; font-size: .86rem; }
+.small-note { font-size: .85rem; margin: 0; display: flex; gap: .35rem; align-items: flex-start; }
+.debtor .actions { display: flex; flex-wrap: wrap; gap: .45rem; margin: 0; }
+.upcoming { list-style: none; margin: 0; padding: 0; display: grid; }
+.upcoming li { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) auto; gap: .75rem; align-items: center; padding: .55rem 0; border-top: 1px dashed var(--line); }
+.upcoming li:first-child { border-top: 0; }
+.upcoming .when { color: var(--muted); font-size: .88rem; }
+@media (max-width: 480px) { .upcoming li { grid-template-columns: minmax(0, 1fr) auto; } .upcoming .when { grid-column: 1 / -1; } }
+.card.debtor.plan_extra { border-inline-start-color: var(--amber); }
+.inst-grid { list-style: none; margin: .6rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: .4rem; }
+.inst-grid li { position: relative; border: 1px solid var(--line); border-radius: 10px; padding: .4rem .5rem; display: grid; gap: .05rem; font-size: .8rem; background: var(--surface); }
+.inst-grid .seq { position: absolute; inset-inline-end: .45rem; top: .3rem; color: var(--muted); font-size: .72rem; }
+.inst-grid .d { color: var(--muted); } .inst-grid b { font-size: .92rem; } .inst-grid small { font-weight: 700; }
+.inst-grid li.paid { background: var(--green-soft); border-color: transparent; } .inst-grid li.paid small { color: var(--green); }
+.inst-grid li.overdue { background: var(--red-soft); border-color: var(--red); } .inst-grid li.overdue small { color: var(--red); }
+.inst-grid li.due_today, .inst-grid li.partial { background: var(--amber-soft); border-color: var(--amber); } .inst-grid li.due_today small, .inst-grid li.partial small { color: var(--amber); }
+.inst-grid li.future small { color: var(--muted); }
+.charge-list { list-style: none; margin: .5rem 0 0; padding: 0; display: grid; }
+.charge-list li { display: flex; justify-content: space-between; gap: .75rem; padding: .5rem 0; border-top: 1px dashed var(--line); }
+.charge-list li:first-child { border-top: 0; }
+.cl-main, .cl-amt { display: grid; gap: .1rem; min-width: 0; } .cl-amt { text-align: end; flex: none; } .cl-main small, .cl-amt small { font-size: .78rem; }

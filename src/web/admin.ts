@@ -17,6 +17,7 @@ import { action, setFlash, SESSION_COOKIE, cookieOpts } from './app.js';
 import { requireAdmin, actorOf, intParam } from './guards.js';
 import { planBlock } from './resident.js';
 import { adminRoutes2 } from './admin2.js';
+import { debtRoutes } from './debts.js';
 
 export const shekels = (v: unknown, label = 'סכום') => {
   const a = parseShekels(v);
@@ -435,6 +436,7 @@ export function adminRoutes(app: Express) {
   }));
 
   adminRoutes2(app);
+  debtRoutes(app);
 }
 
 function residentForm(req: Request, act: string, r: any): Raw {

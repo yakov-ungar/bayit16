@@ -8,7 +8,7 @@ import { resetDb, closeDb, seedAdmin, mkApartment, mkResident, ADMIN, pool, q, o
 import { config } from '../src/lib/config.js';
 import { createApp } from '../src/web/app.js';
 import { processOutbox, setTransport } from '../src/services/mail.js';
-import { recordPayment } from '../src/services/ledger.js';
+import { recordPayment, recordDebt } from '../src/services/ledger.js';
 import { createTicket, vote, createPoll, setPollStatus, saveDocument, saveExpense, archiveExpense } from '../src/services/community.js';
 import { hashPassword } from '../src/lib/passwords.js';
 import { newDoc, toBuffer } from '../src/lib/hebpdf.js';
@@ -240,4 +240,21 @@ test('admin login rate limit and wrong password', async () => {
   const x = await b.req('/admin/exports.xlsx?from=2026-01-01&to=2026-12-31');
   assert.equal(x.status, 200);
   assert.match(x.headers.get('content-type') || '', /spreadsheetml/);
+});
+
+test('debt management page lists who owes, what was paid on the plan and what is still open', async () => {
+  const apt = await mkApartment('77', 'חובבדוי', { fee: 10000, dueDay: 10, start: '2026-01-01' });
+  const { planId } = await tx((c) => recordDebt(c, ADMIN, { apartmentId: apt, description: 'חוב בדוי ישן', amount: 60000, dueDate: '2026-01-01', kind: 'opening', notes: 'נתון בדוי לבדיקה',
+    plan: { by: 'count', count: 6, firstDue: '2026-02-10', collectionMode: 'manual' } }));
+  const plan = await one(pool, 'SELECT c.id FROM debt_plan_charges d JOIN charges c ON c.id=d.charge_id WHERE d.plan_id=$1', [planId]);
+  await tx((c) => recordPayment(c, ADMIN, { apartmentId: apt, amount: 20000, paymentDate: '2026-03-01', method: 'cash', source: 'manual', allocations: [{ chargeId: plan.id, amount: 20000 }] }));
+  const b = browser();
+  await b.post('/admin/login', { email: 'admin@example.test', password: 'correct horse battery' }, '/admin/login');
+  const t = await (await b.req('/admin/debts')).text();
+  assert.match(t, /ניהול חובות/);
+  assert.match(t, /דירה 77/);
+  assert.match(t, /שולמו <b>2<\/b> מתוך <b>6<\/b> תשלומים/);
+  assert.match(await (await b.req('/admin/debts?f=plan_late')).text(), /דירה 77|אין חייבים בסינון זה/);
+  const { b: resident } = await residentLogin('משה כץ', '4');
+  assert.notEqual((await resident.req('/admin/debts')).status, 200, 'residents cannot open the debt page');
 });

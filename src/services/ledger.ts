@@ -294,7 +294,7 @@ export async function apartmentStatus(db: Db, apartmentId: number, asOf = todayF
   return { asOf, overdue, dueToday, upcoming, credit: Number(credRow!.credit), openTotal, planFuture: plan ? plan.future : 0, currentMonthDues, plan };
 }
 
-async function planStatus(db: Db, p: any, asOf: string): Promise<PlanStatus> {
+export async function planStatus(db: Db, p: any, asOf: string): Promise<PlanStatus> {
   const rem = await one<{ remaining: number }>(db, `SELECT COALESCE(sum(c.amount - COALESCE((SELECT sum(a.amount) FROM allocations a WHERE a.charge_id=c.id AND ${ACTIVE_ALLOC('a')}),0)),0) AS remaining
      FROM debt_plan_charges dpc JOIN charges c ON c.id=dpc.charge_id WHERE dpc.plan_id=$1`, [p.id, asOf]);
   const remaining = Math.max(0, Number(rem!.remaining));

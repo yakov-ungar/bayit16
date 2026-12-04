@@ -66,7 +66,7 @@ export function tag(text: string, color: 'green' | 'amber' | 'red' | 'violet' | 
 
 type NavItem = [href: string, label: string, icon: string];
 const ADMIN_NAV: [string, NavItem[]][] = [
-  ['ניהול שוטף', [['/admin', 'סקירה כללית', 'home'], ['/admin/apartments', 'דירות ודיירים', 'building'], ['/admin/imports', 'התאמות וייבוא', 'import'],
+  ['ניהול שוטף', [['/admin', 'סקירה כללית', 'home'], ['/admin/apartments', 'דירות ודיירים', 'building'], ['/admin/debts', 'ניהול חובות', 'alert'], ['/admin/imports', 'התאמות וייבוא', 'import'],
     ['/admin/assessments', 'חיובים מיוחדים', 'tag'], ['/admin/receipts', 'קבלות', 'receipt'], ['/admin/expenses', 'הוצאות', 'wallet'],
     ['/admin/reminders', 'תזכורות', 'bell'], ['/admin/exports', 'דוחות Excel', 'sheet']]],
   ['קהילת הבניין', [['/admin/tickets', 'פניות ורעיונות', 'message'], ['/admin/polls', 'סקרים והצבעות', 'vote'], ['/admin/documents', 'מסמכים וקשר', 'folder']]],
@@ -88,7 +88,7 @@ function head(title: string): Raw {
 <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/static/icons/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
 <link rel="preload" href="/static/fonts/heebo-hebrew-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-<title>${title} · בית 16</title><link rel="stylesheet" href="/static/app.css?v=13"></head>`;
+<title>${title} · בית 16</title><link rel="stylesheet" href="/static/app.css?v=15"></head>`;
 }
 const brand = html`<div class="brand"><span class="mark" aria-hidden="true">16</span><div><b>בית 16</b><small>יהודה המכבי 16 · כניסה ג׳</small></div></div>`;
 
