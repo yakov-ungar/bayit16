@@ -7,8 +7,8 @@ import { createCharge, createDebtPlan, cancelPayment, recordPayment, apartmentSt
 import { runBilling } from '../src/services/billing.js';
 import { saveReminderSettings, DEFAULT_REMINDER, scheduleReminders, sendDueEmails, whatsappHandoff, renderReminder } from '../src/services/reminders.js';
 import { setTransport, retryNow } from '../src/services/mail.js';
-import { buildWorkbook, monthSummary, safeText } from '../src/services/reports.js';
-import { saveExpense } from '../src/services/community.js';
+import { buildWorkbook, monthSummary, recordedBalance, safeText } from '../src/services/reports.js';
+import { archiveExpense, saveExpense } from '../src/services/community.js';
 
 before(async () => { await resetDb(); await seedAdmin(); });
 after(async () => { setTransport(null); await closeDb(); });
@@ -118,6 +118,22 @@ test('Excel export: Hebrew headings, numeric cells, month boundary totals, formu
   assert.match(String(summ.getRow(3).getCell(1).value), /ברוטו/);
   const m = await monthSummary(pool, '2026-03-01');
   assert.ok(m.gross >= 10000);
+});
+
+test('recorded balance carries earlier activity forward and respects the cutoff', async () => {
+  setToday('2025-01-15');
+  const apt = await mkApartment('10', 'יתרה', { start: '2025-01-01' });
+  const payment = await tx((c) => recordPayment(c, ADMIN, {
+    apartmentId: apt, amount: 12550, paymentDate: '2025-01-15', method: 'cash', source: 'manual',
+  }));
+  await saveExpense(ADMIN, { date: '2025-01-31', supplier: 'חשמל', category: 'חשמל', amount: 2550 });
+  const archived = await saveExpense(ADMIN, { date: '2025-01-31', supplier: 'חשמל', category: 'חשמל', amount: 500 });
+  await archiveExpense(ADMIN, archived, 'רישום כפול');
+
+  setToday('2025-02-10');
+  await tx((c) => cancelPayment(c, ADMIN, payment!.paymentId, 'לא שולם'));
+  assert.deepEqual(await recordedBalance(pool, '2025-02-01'), { collected: 12550, spent: 2550, remaining: 10000 });
+  assert.deepEqual(await recordedBalance(pool, '2025-02-10'), { collected: 0, spent: 2550, remaining: -2550 });
 });
 
 test('persistence after restart: a new connection pool sees the same ledger', async () => {

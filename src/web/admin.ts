@@ -8,7 +8,7 @@ import {
   apartmentStatus, openCharges, suggestAllocation, recordPayment, cancelPayment, allocate, reverseAllocation, applyCredit,
   createCharge, voidCharge, createDebtPlan, cancelDebtPlan, setTerms, recordDebt, KIND_LABEL, METHOD_LABEL, SOURCE_LABEL, paymentUnallocated, Method,
 } from '../services/ledger.js';
-import { monthSummary, monthlySeries } from '../services/reports.js';
+import { monthSummary, monthlySeries, recordedBalance } from '../services/reports.js';
 import { createApartment, updateApartment, archiveApartment, addResident, updateResident } from '../services/apartments.js';
 import { addAlias, removeAlias } from '../services/imports.js';
 import { createAssessment } from '../services/billing.js';
@@ -73,6 +73,7 @@ export function adminRoutes(app: Express) {
       const staged = (await one(pool, `SELECT count(*)::int n FROM import_rows WHERE status IN ('staged','deferred')`))!.n;
       const failedMail = (await one(pool, `SELECT count(*)::int n FROM email_outbox WHERE status='failed'`))!.n;
       const series = await monthlySeries(pool, month, 6);
+      const balance = await recordedBalance(pool, s.asOf);
       const maxV = Math.max(1, ...series.flatMap((m) => [m.gross, m.expenses]));
       const h = (v: number) => `${Math.max(1, Math.round((v / maxV) * 100))}%`;
       res.send(page(req, 'סקירה כללית', html`
@@ -86,6 +87,11 @@ export function adminRoutes(app: Express) {
         </div>
         <div class="chart-row">
           <div class="card chart-card"><h2>${icon('chart')} גבייה מול הוצאות · 6 חודשים</h2>
+            <div class="balance-summary">
+              <div><h3>יתרה לפי הרישומים</h3><p>מצטבר עד ${fmtDate(s.asOf)}</p></div>
+              <strong>${money(balance.remaining)}</strong>
+              <p>נגבה ${money(balance.collected)} · הוצאות ${money(balance.spent)}</p>
+            </div>
             <div class="chart2" style="--n:${series.length}" role="img" aria-label="גרף גבייה והוצאות לפי חודש, עם ההפרש בכל חודש">${series.map((m) => {
               const net = m.gross - m.expenses;
               const bar = (v: number, cls: string, name: string) => { const pct = Math.round((v / maxV) * 100); return html`<div class="bar ${cls} ${pct < 30 ? 'out' : ''}" style="--h:${Math.max(pct, v ? 2 : 1)}%" title="${name} ${shekelsRound(v)}">${v ? html`<span>${shekelsRound(v)}</span>` : ''}</div>`; };

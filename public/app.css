@@ -508,6 +508,10 @@ a.list-item:hover { border-color: var(--brand); }
 
 /* dashboard chart v2: amounts on the bars, monthly difference above each pair */
 .chart-card { margin-bottom: 1rem; }
+.balance-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; padding: .8rem 1rem; margin-bottom: 1rem; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.balance-summary h3, .balance-summary p { margin: 0; }
+.balance-summary strong { font-size: 1.4rem; }
+.balance-summary p { font-size: .88rem; }
 .chart2 { container-type: inline-size; display: grid; grid-template-columns: repeat(var(--n, 6), minmax(0, 1fr)); gap: clamp(.3rem, 2vw, 1.25rem); height: 250px; padding: .25rem .25rem 0; border-bottom: 1px solid var(--line); background: repeating-linear-gradient(to top, transparent 0 49px, var(--line) 49px 50px); }
 .chart2 .ccol { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; min-width: 0; height: 100%; }
 .chart2 .bars { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 5px; min-height: 0; }
