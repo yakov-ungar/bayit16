@@ -8,7 +8,7 @@ import { makeSyntheticReport, FICTIONAL_OCTOBER, SynReport } from '../src/import
 import { parseTashlumetPdf } from '../src/importer/tashlumet.js';
 import { uploadReport, decideRow, bulkConfirmClear, addAlias, batchCounts, refreshProposals } from '../src/services/imports.js';
 import { runBilling } from '../src/services/billing.js';
-import { createCharge, apartmentStatus, cancelPayment } from '../src/services/ledger.js';
+import { createCharge, apartmentStatus, cancelPayment, recordPayment } from '../src/services/ledger.js';
 import { config } from '../src/lib/config.js';
 
 config.storageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bayit16-test-'));
@@ -297,10 +297,10 @@ test('a name approved earlier (even without "remember") is recognised in the nex
   setToday('2027-05-01');
   const apt = await mkApartment('51', 'היסטוריה', { fee: 22000, dueDay: 5, start: '2027-03-01' });
   await runBilling('2027-05-01');
-  const mk = async (from: string, to: string, date: string, name: string) => {
+  const mk = async (from: string, to: string, date: string, name: string, payer = 'דודה רחל ממציאה') => {
     const rep = clone(FICTIONAL_OCTOBER);
     rep.periodFrom = from; rep.periodTo = to; rep.settlement = undefined; rep.credit = [];
-    rep.bank = [{ date, payer: 'דודה רחל ממציאה', bank: '10', branch: '100', account: '7777', amount: '220.00' }];
+    rep.bank = [{ date, payer, bank: '10', branch: '100', account: '7777', amount: '220.00' }];
     return uploadReport(ADMIN, { buffer: await makeSyntheticReport(rep), originalName: name });
   };
   const b1 = await mk('01/03/27', '31/03/27', '05/03/27', 'mar.pdf');
@@ -316,4 +316,21 @@ test('a name approved earlier (even without "remember") is recognised in the nex
   const b3 = await mk('01/05/27', '31/05/27', '05/05/27', 'may.pdf');
   const r3 = await one(pool, 'SELECT * FROM import_rows WHERE batch_id=$1', [b3]);
   assert.equal(r3.match_kind, 'clear', 'a new report recognises the name immediately');
+
+  const linkedPayer = 'משלם חיצוני בדוי';
+  const linkedBatch = await mk('01/03/27', '31/03/27', '06/03/27', 'linked-mar.pdf', linkedPayer);
+  const linkedRow = await one(pool, 'SELECT * FROM import_rows WHERE batch_id=$1', [linkedBatch]);
+  assert.equal(linkedRow.apartment_id, null);
+  const payment = await tx((c) => recordPayment(c, ADMIN, {
+    apartmentId: apt, amount: 22000, paymentDate: '2027-03-06', source: 'manual', method: 'bank_transfer',
+  }));
+  await decideRow(ADMIN, linkedRow.id, { action: 'link', paymentId: payment!.paymentId });
+  assert.equal((await one(pool, 'SELECT apartment_id FROM import_rows WHERE id=$1', [linkedRow.id])).apartment_id, apt);
+
+  // Older linked rows may have been saved without an apartment ID.
+  await q(pool, 'UPDATE import_rows SET apartment_id=NULL WHERE id=$1', [linkedRow.id]);
+  const nextBatch = await mk('01/04/27', '30/04/27', '06/04/27', 'linked-apr.pdf', linkedPayer);
+  const nextRow = await one(pool, 'SELECT * FROM import_rows WHERE batch_id=$1', [nextBatch]);
+  assert.equal(nextRow.match_kind, 'clear');
+  assert.equal(nextRow.apartment_id, apt);
 });
