@@ -3,6 +3,17 @@ import { pool, q, one, Db } from '../lib/db.js';
 import { monthStart, monthEnd, today as todayFn } from '../lib/clock.js';
 import { apartmentStatus } from './ledger.js';
 
+/** Running balance based on recorded collections and expenses through the dashboard date. */
+export async function recordedBalance(db: Db, asOf: string) {
+  const totals = (await one<{ collected: number; spent: number }>(db, `SELECT
+    (SELECT COALESCE(sum(amount), 0)::bigint FROM payments
+      WHERE payment_date <= $1 AND (canceled_on IS NULL OR canceled_on > $1)) AS collected,
+    (SELECT COALESCE(sum(amount), 0)::bigint FROM expenses
+      WHERE expense_date <= $1 AND archived_at IS NULL) AS spent`, [asOf]))!;
+  const collected = Number(totals.collected), spent = Number(totals.spent);
+  return { collected, spent, remaining: collected - spent };
+}
+
 /** Monthly dashboard numbers. Gross = money credited to residents (by payment date); net cash comes from settlements. */
 export async function monthSummary(db: Db, month: string) {
   const from = monthStart(month), to = monthEnd(month);
