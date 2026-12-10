@@ -133,7 +133,7 @@ export function adminRoutes(app: Express) {
           <a class="apt-main" href="/admin/apartments/${a.id}"><span class="apt-num">${a.number}</span><span class="apt-info"><b>משפחת ${a.family_name}</b>
             <small>קומה ${a.floor || '—'} · ${a.residents} דיירים${a.notes ? ` · ${a.notes}` : ''}</small>
             <span>${st.overdue > 0 ? html`<span class="tag red">בפיגור ${money(st.overdue)}</span>` : st.plan && !st.plan.completed ? html`<span class="tag green">עומד בהסדר</span>` : html`<span class="tag green">מעודכן</span>`}${st.credit > 0 ? html` <span class="tag violet">זכות ${money(st.credit)}</span>` : ''}</span></span></a>
-          ${showArchived ? '' : html`<div class="apt-actions"><a class="btn small" href="/admin/apartments/${a.id}">כרטיס הדירה</a><a class="btn small primary" href="/admin/apartments/${a.id}/pay">${icon('coins')}<span>תשלום</span></a></div>`}</div>`; })}</div>` : empty('אין דירות', 'building')}
+          ${showArchived ? '' : html`<div class="apt-actions"><a class="btn small" href="/admin/apartments/${a.id}?edit=details#apartment-details">עריכת דירה</a><a class="btn small primary" href="/admin/apartments/${a.id}/pay">${icon('coins')}<span>תשלום</span></a></div>`}</div>`; })}</div>` : empty('אין דירות', 'building')}
         <details class="card" id="add-apt" ${apts.length ? '' : raw('open')}><summary>${icon('plus')} הוספת דירה</summary><form method="post" action="/admin/apartments" class="stack">${csrf(req)}<div class="fields">
           ${field('מספר דירה', html`<input name="number" required maxlength="6">`)}${field('קומה', html`<input name="floor" maxlength="6">`)}${field('שם משפחה לתצוגה', html`<input name="familyName" required maxlength="60">`)}
           ${field('חודש תחילת חיוב', monthSelect('billingStart', today(), { required: true }))}
@@ -171,7 +171,7 @@ export function adminRoutes(app: Express) {
       const t0 = terms[0];
       res.send(page(req, `דירה ${a.number}`, html`<a class="back" href="/admin/apartments">${icon('arrow')}<span>כל הדירות</span></a>
         <div class="heading"><div><h1>דירה ${a.number} · משפחת ${a.family_name} ${a.archived_at ? tag('בארכיון', 'gray') : ''}</h1><p>${statusTag(st)} · גבייה ${t0?.collection_mode === 'automatic' ? 'אוטומטית' : 'ידנית'} · ${t0 ? html`${money(t0.monthly_fee)} ב-${t0.due_day} לחודש` : ''}</p></div>
-          <div class="actions"><a class="btn primary" href="/admin/apartments/${id}/pay">${icon('coins')}<span>רישום תשלום</span></a><a class="btn" href="/admin/apartments/${id}/debt">${icon('calendar')}<span>רישום חוב / הסדר</span></a></div></div>
+          <div class="actions"><a class="btn" href="?edit=details#apartment-details">${icon('settings')}<span>עריכת דירה</span></a><a class="btn primary" href="/admin/apartments/${id}/pay">${icon('coins')}<span>רישום תשלום</span></a><a class="btn" href="/admin/apartments/${id}/debt">${icon('calendar')}<span>רישום חוב / הסדר</span></a></div></div>
         <div class="kpis">
           ${kpi('יתרה בפיגור', money(st.overdue), 'כולל תשלומי הסדר שמועדם עבר', { icon: 'alert', tone: 'featured' })}
           ${kpi('לתשלום היום', money(st.dueToday), undefined, { icon: 'calendar', tone: st.dueToday ? 'warn' : 'good' })}
@@ -211,7 +211,7 @@ export function adminRoutes(app: Express) {
             ${field('הערות', html`<input name="notes" maxlength="200">`)}<div class="actions"><button class="primary">יצירת הסדר</button></div></form></details>` : (!plans.length ? empty('אין חיובים פתוחים להסדר') : '')}</div>
 
         <div class="grid2">
-          <div class="card" id="residents"><h2>דיירים</h2>${residents.map((r) => html`<details class="card sub"><summary>${r.full_name} ${r.occupancy_end && r.occupancy_end < today() ? tag('עזב/ה', 'gray') : tag('פעיל/ה', 'green')} ${!r.email ? tag('אין דוא״ל', 'amber') : ''}</summary>
+          <div class="card" id="residents"><h2>דיירים</h2>${residents.map((r) => html`<details class="card sub"><summary>${r.full_name} ${r.occupancy_end && r.occupancy_end < today() ? tag('עזב/ה', 'gray') : tag('פעיל/ה', 'green')} ${!r.email ? tag('אין דוא״ל', 'amber') : ''} <span class="btn small ghost">עריכת דייר</span></summary>
             ${residentForm(req, `/admin/residents/${r.id}`, r)}</details>`)}
             ${residents.length ? '' : empty('אין דיירים רשומים')}
             <details><summary>הוספת דייר</summary>${residentForm(req, `/admin/apartments/${id}/residents`, null)}</details></div>
@@ -221,11 +221,11 @@ export function adminRoutes(app: Express) {
               ${field('יום תשלום', html`<input type="number" name="dueDay" min="1" max="28" required value="${t0?.due_day ?? 10}">`)}${field('גבייה', html`<select name="mode">${options([['manual', 'ידנית'], ['automatic', 'אוטומטית']], t0?.collection_mode)}</select>`)}</div>
               <p class="muted">השינוי חל על חיובים שייווצרו מהחודש שנבחר. חיובים קיימים אינם משתנים.</p><button class="primary">שמירת תנאים</button></form></details>
 </div></div>
-        <details class="card" id="settings"><summary>${icon('settings')} שמות משלם, פרטי הדירה וארכיון</summary>
+        <details class="card" id="settings" ${req.query.edit === 'details' ? raw('open') : ''}><summary>${icon('settings')} שמות משלם, פרטי הדירה וארכיון</summary>
             <h3>שמות משלם מאושרים</h3><p class="muted">שם שמופיע בדוחות הגבייה (קרוב משפחה, שם משפחה אחר) ושייך לדירה זו.</p>
             <ul>${aliases.map((al) => html`<li>${al.alias}${al.note ? html` <small class="muted">(${al.note})</small>` : ''} <form method="post" action="/admin/aliases/${al.id}/remove" class="inline">${csrf(req)}<button class="link">הסרה</button></form></li>`)}</ul>
             <form method="post" action="/admin/apartments/${id}/aliases" class="actions">${csrf(req)}<input name="alias" required placeholder="שם כפי שמופיע בדוח" maxlength="80"><input name="note" placeholder="הערה" maxlength="80"><button>הוספה</button></form>
-            <h3 style="margin-top:1rem">פרטי הדירה</h3><form method="post" action="/admin/apartments/${id}" class="stack">${csrf(req)}<div class="fields">${field('מספר', html`<input name="number" required value="${a.number}">`)}${field('קומה', html`<input name="floor" value="${a.floor || ''}">`)}${field('משפחה', html`<input name="familyName" required value="${a.family_name}">`)}</div>${field('הערות', html`<input name="notes" value="${a.notes || ''}">`)}<button>שמירה</button></form>
+            <h3 id="apartment-details" style="margin-top:1rem">פרטי הדירה</h3><form method="post" action="/admin/apartments/${id}" class="stack">${csrf(req)}<div class="fields">${field('מספר', html`<input name="number" required value="${a.number}">`)}${field('קומה', html`<input name="floor" value="${a.floor || ''}">`)}${field('משפחה', html`<input name="familyName" required value="${a.family_name}">`)}</div>${field('הערות', html`<input name="notes" value="${a.notes || ''}">`)}<button>שמירה</button></form>
             ${!a.archived_at ? html`<form method="post" action="/admin/apartments/${id}/archive" class="actions" style="margin-top:.8rem" data-confirm="להעביר את הדירה לארכיון? החיוב החודשי והכניסה לדיירים ייפסקו. ההיסטוריה נשמרת.">${csrf(req)}<input name="reason" required placeholder="סיבה" maxlength="120"><button class="danger">העברה לארכיון</button></form>` : ''}</details>
         <details class="card" id="log"><summary>יומן פעולות לדירה</summary>${table(['מתי', 'פעולה', 'מי', 'פרטים'], log.map((l) => html`<tr><td>${fmtDateTime(l.at)}</td><td>${l.action}</td><td>${l.actor_type}${l.actor_id ? ` #${l.actor_id}` : ''}</td><td><small>${JSON.stringify(l.details).slice(0, 200)}</small></td></tr>`))}</details>`));
     } catch (e) { next(e); }
