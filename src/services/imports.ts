@@ -85,11 +85,12 @@ async function matchApartment(db: Db, payer: string, payDate: string | null) {
   const key = nameKey(payer);
   const reasons: string[] = [];
   if (!key) return { kind: 'unmatched' as const, apartmentId: null, evidence: ['חסר שם משלם'], candidates: [] };
-  const alias = await one(db, `SELECT pa.apartment_id, pa.alias, a.number FROM payer_aliases pa JOIN apartments a ON a.id=pa.apartment_id WHERE pa.alias_norm=$1 AND pa.removed_at IS NULL`, [key]);
+  const alias = await one(db, `SELECT pa.apartment_id, pa.alias, a.number FROM payer_aliases pa JOIN apartments a ON a.id=pa.apartment_id WHERE pa.alias_norm=$1 AND pa.removed_at IS NULL AND a.archived_at IS NULL`, [key]);
   if (alias) return { kind: 'clear' as const, apartmentId: alias.apartment_id, evidence: [`שם משלם מאושר "${alias.alias}" ← דירה ${alias.number}`], candidates: [] };
   // Learned from history: this exact payer name was already approved for an apartment in an earlier report row.
-  const past = await q(db, `SELECT ir.apartment_id, a.number, max(ir.batch_id) AS batch_id FROM import_rows ir JOIN apartments a ON a.id=ir.apartment_id
-      WHERE ir.payer_norm=$1 AND ir.status IN ('posted','linked') AND a.archived_at IS NULL GROUP BY ir.apartment_id, a.number`, [key]);
+  const past = await q(db, `SELECT p.apartment_id, a.number, max(ir.batch_id) AS batch_id FROM import_rows ir
+      JOIN payments p ON p.id=ir.payment_id JOIN apartments a ON a.id=p.apartment_id
+      WHERE ir.payer_norm=$1 AND ir.status IN ('posted','linked') AND a.archived_at IS NULL GROUP BY p.apartment_id, a.number`, [key]);
   if (past.length === 1) return { kind: 'clear' as const, apartmentId: past[0].apartment_id, evidence: [`השם אושר בעבר עבור דירה ${past[0].number} (ייבוא #${past[0].batch_id})`], candidates: [] };
   if (past.length > 1) reasons.push(`השם אושר בעבר עבור כמה דירות (${past.map((x) => x.number).join(', ')})`);
   const residents = await q(db, `SELECT r.full_name, r.apartment_id, a.number, r.occupancy_start, r.occupancy_end FROM residents r JOIN apartments a ON a.id=r.apartment_id WHERE a.archived_at IS NULL`);
@@ -197,7 +198,7 @@ export async function refreshProposals(db: PoolClient | typeof pool, batchId?: n
       [r.batch_id, r.section, r.payer_norm, r.payment_date, r.amount_ils]);
     r.collision_row_ids = col.map((x) => x.id);
     const p = await proposeForRow(db, r);
-    await q(db, `UPDATE import_rows SET apartment_id=$2, match_kind=$3, match_evidence=$4, proposal=$5, collision_row_ids=$6 WHERE id=$1`,
+    await q(db, `UPDATE import_rows SET apartment_id=$2, match_kind=$3, match_evidence=$4, proposal=$5, collision_row_ids=$6 WHERE id=$1 AND status IN ('staged','deferred')`,
       [r.id, p.apartmentId, p.kind, JSON.stringify(p.evidence), JSON.stringify(p.proposal), r.collision_row_ids]);
   }
 }
@@ -217,13 +218,14 @@ export async function decideRow(actor: Actor, rowId: number, d: Decision) {
     if (!row) throw new UserError('השורה לא נמצאה', 404);
     if (!['staged', 'deferred'].includes(row.status)) throw new UserError('השורה כבר טופלה (ייתכן שמשתמש אחר אישר אותה במקביל).', 409);
     let status: string; let paymentId: number | null = null;
+    let apartmentId: number | null = null;
     if (d.action === 'link') {
       const p = await one(c, 'SELECT * FROM payments WHERE id=$1 FOR UPDATE', [d.paymentId]);
       if (!p || p.status !== 'active') throw new UserError('התשלום לקישור לא נמצא או בוטל');
       if (p.amount !== row.amount_ils) throw new UserError('סכום התשלום הקיים שונה מסכום השורה בדוח');
       const used = await one(c, `SELECT id FROM import_rows WHERE payment_id=$1 AND status IN ('linked','posted')`, [d.paymentId]);
       if (used) throw new UserError(`התשלום כבר מקושר לשורה אחרת (#${used.id})`, 409);
-      status = 'linked'; paymentId = p.id;
+      status = 'linked'; paymentId = p.id; apartmentId = p.apartment_id;
     } else if (d.action === 'new') {
       if (row.is_canceled || row.is_returned) throw new UserError('לא ניתן לרשום תשלום משורה מבוטלת או מוחזרת');
       if (!row.amount_ils || !row.payment_date) throw new UserError('לשורה חסר סכום או תאריך');
@@ -234,7 +236,7 @@ export async function decideRow(actor: Actor, rowId: number, d: Decision) {
         reference: `ייבוא #${row.batch_id} · ${row.row_key}`, note: d.note ?? null, allocations: d.allocations, replacesPaymentId: d.replacesPaymentId ?? null,
       });
       if (!res) throw new UserError('השורה כבר נרשמה כתשלום (הגנה מפני כפילות).', 409);
-      status = 'posted'; paymentId = res.paymentId;
+      status = 'posted'; paymentId = res.paymentId; apartmentId = d.apartmentId;
     } else if (d.action === 'reverse') {
       if (!row.is_canceled && !row.is_returned) throw new UserError('ביטול תשלום מתוך דוח אפשרי רק לשורת החזרה/ביטול');
       await cancelPayment(c, actor, d.paymentId, `החזרה/ביטול בדוח תשלומט (ייבוא #${row.batch_id}, ${row.row_key})${row.return_reason ? ': ' + row.return_reason : ''}`);
@@ -243,18 +245,16 @@ export async function decideRow(actor: Actor, rowId: number, d: Decision) {
       if (!d.note?.trim()) throw new UserError('יש לציין סיבה לדילוג');
       status = 'skipped';
     } else { status = 'deferred'; }
-    // Learn from the decision: next time this payer name is recognised for the same apartment automatically.
-    if ((d.action === 'link' || d.action === 'new') && d.remember) {
-      const aptId = d.action === 'new' ? d.apartmentId : (await one(c, 'SELECT apartment_id FROM payments WHERE id=$1', [paymentId]))!.apartment_id;
-      await rememberPayer(c, actor, aptId, row.payer_name, `נלמד מאישור שורה בייבוא #${row.batch_id}`);
-    }
+    const remembered = apartmentId && (d.action === 'link' || d.action === 'new') && d.remember
+      ? await rememberPayer(c, actor, apartmentId, row.payer_name, `נלמד מאישור שורה בייבוא #${row.batch_id}`)
+      : null;
     await q(c, `UPDATE import_rows SET status=$2, payment_id=$3, decision_note=$4, decided_by=$5, decided_at=now(), apartment_id=COALESCE($6, apartment_id) WHERE id=$1`,
-      [rowId, status, paymentId, (d as any).note ?? null, adminId(actor), d.action === 'new' ? d.apartmentId : null]);
+      [rowId, status, paymentId, d.note ?? null, adminId(actor), apartmentId]);
     await audit(c, actor, `import.row.${d.action}`, 'import', row.batch_id, { rowId, rowKey: row.row_key, paymentId, decision: d });
     const left = await one(c, `SELECT count(*)::int n FROM import_rows WHERE batch_id=$1 AND status IN ('staged','deferred')`, [row.batch_id]);
     if (left!.n === 0) await q(c, `UPDATE import_batches SET status='completed', completed_at=now() WHERE id=$1 AND status='staged'`, [row.batch_id]);
     else await q(c, `UPDATE import_batches SET status='staged', completed_at=NULL WHERE id=$1 AND status='completed'`, [row.batch_id]);
-    return { status, paymentId };
+    return { status, paymentId, remembered };
   });
 }
 

@@ -6,7 +6,7 @@ import { parseShekels, fmtMoneyExact } from '../lib/money.js';
 import { UserError } from '../lib/errors.js';
 import { waPhone, isEmail } from '../lib/text.js';
 import { audit } from '../lib/audit.js';
-import { uploadReport, decideRow, bulkConfirmClear, batchCounts, refreshProposals, Decision } from '../services/imports.js';
+import { uploadReport, decideRow, bulkConfirmClear, batchCounts, refreshProposals, addAlias, Decision } from '../services/imports.js';
 import { openCharges, apartmentStatus } from '../services/ledger.js';
 import { getReminderSettings, saveReminderSettings, renderReminder, remindableOverdue, whatsappHandoff, scheduleReminders, sendDueEmails } from '../services/reminders.js';
 import { rateLimited } from '../services/auth.js';
@@ -171,7 +171,9 @@ export function adminRoutes2(app: Express) {
         <div class="card step"><h2><span class="stepnum">1</span>לאיזו דירה שייך התשלום?</h2>
           <form method="get" class="actions"><select name="apt" aria-label="דירה"><option value="">בחירת דירה…</option>${options(apts.map((a) => [String(a.id), `${a.number} · ${a.family_name}`]), aptId ? String(aptId) : '')}</select><button>${aptId ? 'החלפה' : 'בחירה'}</button></form>
           ${(r.proposal?.candidates || []).length ? html`<div class="chips">${r.proposal.candidates.map((c: any) => html`<a class="chip" href="?apt=${c.apartmentId}">דירה ${c.number} · ${c.why}</a>`)}</div>` : ''}
-          ${aptId ? html`<details><summary>לזכור את "${r.payer_name}" כמשלם של הדירה הזו</summary><form method="post" action="/admin/apartments/${aptId}/aliases" class="actions">${csrf(req)}<input type="hidden" name="alias" value="${r.payer_name}"><input name="note" placeholder="קרבה, למשל: סבתא (לא חובה)" maxlength="80"><button>אישור שם משלם</button></form><p class="muted">בפעם הבאה השורות שלו יזוהו לבד.</p></details>` : ''}</div>
+          ${aptRow && r.payer_name && ['staged', 'deferred'].includes(r.status) ? html`<form method="post" action="/admin/import-rows/${r.id}" class="actions">${csrf(req)}
+            <input type="hidden" name="action" value="remember"><input type="hidden" name="apartmentId" value="${aptRow.id}">
+            <button>שמירת שיוך לדירה ${aptRow.number} לדוחות הבאים</button></form>` : ''}</div>
         ${aptId ? html`<div class="card step"><h2><span class="stepnum">2</span>מה לעשות עם הכסף?</h2>
           ${r.is_canceled || r.is_returned ? html`<p>בחרו את התשלום שהוחזר או בוטל. השיוכים שלו יבוטלו והקבלה תסומן כמבוטלת (ולא תימחק).</p>
             <form method="post" action="/admin/import-rows/${r.id}" class="stack">${csrf(req)}<input type="hidden" name="action" value="reverse">
@@ -196,6 +198,16 @@ export function adminRoutes2(app: Express) {
     const rid = intParam(req.params.rid);
     const row = await one(pool, 'SELECT batch_id FROM import_rows WHERE id=$1', [rid]);
     const a = String(req.body.action);
+    if (a === 'remember') {
+      const apartmentId = intParam(req.body.apartmentId);
+      const assignment = await one(pool, `SELECT r.payer_name, r.batch_id, a.number
+        FROM import_rows r JOIN apartments a ON a.id=$2 AND a.archived_at IS NULL
+        WHERE r.id=$1 AND r.status IN ('staged','deferred')`, [rid, apartmentId]);
+      if (!assignment?.payer_name) throw new UserError('יש לבחור דירה פעילה ושורה עם שם משלם');
+      await addAlias(actorOf(req), apartmentId, assignment.payer_name, `נשמר מייבוא #${assignment.batch_id}`);
+      setFlash(res, { ok: `שם המשלם נשמר לדירה ${assignment.number} לדוחות הבאים` });
+      return `/admin/import-rows/${rid}`;
+    }
     let d: Decision;
     const remember = req.body.remember === 'on';
     if (a === 'link') d = { action: 'link', paymentId: intParam(req.body.paymentId), remember };
@@ -207,9 +219,13 @@ export function adminRoutes2(app: Express) {
       for (const [k, v] of Object.entries(req.body)) if (k.startsWith('alloc_') && String(v).trim()) { const x = parseShekels(v); if (x === null || x < 0) throw new UserError('סכום שיוך לא תקין'); if (x) allocations.push({ chargeId: Number(k.slice(6)), amount: x }); }
       d = { action: 'new', apartmentId: intParam(req.body.apartmentId), allocations, replacesPaymentId: intParam(req.body.replaces) > 0 ? intParam(req.body.replaces) : null, note: req.body.note, remember };
     } else throw new UserError('פעולה לא מוכרת');
-    await decideRow(actorOf(req), rid, d);
+    const result = await decideRow(actorOf(req), rid, d);
     await refreshProposals(pool); // rows of the same payer – in this report and in any other open report – now match
-    setFlash(res, { ok: remember ? 'השורה טופלה, והשם נשמר לדירה – בפעם הבאה יזוהה לבד' : 'השורה טופלה' });
+    if (result.remembered === 'conflict') {
+      setFlash(res, { err: 'השורה טופלה. השם כבר שמור לדירה אחרת, ולכן השיוך השמור לא השתנה.' });
+    } else {
+      setFlash(res, { ok: result.remembered === 'saved' ? 'השורה טופלה, והשם נשמר לדירה לדוחות הבאים' : 'השורה טופלה' });
+    }
     return `/admin/imports/${row?.batch_id}`;
   }));
 
