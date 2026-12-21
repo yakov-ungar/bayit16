@@ -300,6 +300,26 @@ export async function addAlias(actor: Actor, apartmentId: number, alias: string,
   });
   await refreshProposals(pool);
 }
+export async function updateAlias(actor: Actor, aliasId: number, alias: string, note: string) {
+  const name = alias.trim();
+  const norm = nameKey(name);
+  if (!norm || name.length > 80 || note.length > 80) throw new UserError('שם משלם או הערה לא תקינים');
+  const apartmentId = await tx(async (c) => {
+    const previous = await one(c, 'SELECT apartment_id, alias, note FROM payer_aliases WHERE id=$1 AND removed_at IS NULL FOR UPDATE', [aliasId]);
+    if (!previous) throw new UserError('שם המשלם לא נמצא', 404);
+    try {
+      await q(c, 'UPDATE payer_aliases SET alias=$2, alias_norm=$3, note=$4 WHERE id=$1', [aliasId, name, norm, note.trim() || null]);
+    } catch (error) {
+      if ((error as { constraint?: string }).constraint === 'payer_aliases_active') throw new UserError('השם כבר קיים ברשימת שמות המשלמים');
+      throw error;
+    }
+    await audit(c, actor, 'alias.update', 'apartment', previous.apartment_id, { aliasId, previous: previous.alias, previousNote: previous.note, alias: name, note });
+    return previous.apartment_id;
+  });
+  await refreshProposals(pool);
+  return apartmentId;
+}
+
 export async function removeAlias(actor: Actor, aliasId: number) {
   const r = await one(pool, 'UPDATE payer_aliases SET removed_at=now() WHERE id=$1 AND removed_at IS NULL RETURNING apartment_id, alias', [aliasId]);
   if (r) await audit(pool, actor, 'alias.remove', 'apartment', r.apartment_id, { alias: r.alias });

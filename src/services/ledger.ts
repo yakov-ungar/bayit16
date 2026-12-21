@@ -244,6 +244,16 @@ export async function createDebtPlan(db: PoolClient, actor: Actor, p: {
   return plan!.id;
 }
 
+export async function updateDebtPlanDetails(db: PoolClient, actor: Actor, planId: number, title: string, notes: string) {
+  const name = title.trim();
+  if (!name || name.length > 80 || notes.length > 200) throw new UserError('שם ההסדר או ההערות אינם תקינים');
+  const previous = await one(db, 'SELECT apartment_id, title, notes FROM debt_plans WHERE id=$1 AND canceled_at IS NULL FOR UPDATE', [planId]);
+  if (!previous) throw new UserError('הסדר החוב הפעיל לא נמצא', 404);
+  await q(db, 'UPDATE debt_plans SET title=$2, notes=$3 WHERE id=$1', [planId, name, notes.trim() || null]);
+  await audit(db, actor, 'plan.update_details', 'apartment', previous.apartment_id, { planId, previousTitle: previous.title, previousNotes: previous.notes, title: name, notes });
+  return previous.apartment_id;
+}
+
 export async function cancelDebtPlan(db: PoolClient, actor: Actor, planId: number, reason: string) {
   if (!reason?.trim()) throw new UserError('יש לציין סיבה');
   const r = await one(db, `UPDATE debt_plans SET canceled_at=now(), canceled_on=$2, cancel_reason=$3 WHERE id=$1 AND canceled_at IS NULL RETURNING apartment_id`, [planId, todayFn(), reason]);
