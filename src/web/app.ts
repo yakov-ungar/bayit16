@@ -10,6 +10,7 @@ import { randomToken } from '../lib/passwords.js';
 import { loadSession, Session } from '../services/auth.js';
 import { page, html, notFound } from './html.js';
 import { residentRoutes } from './resident.js';
+import { assistantApi } from './assistant-api.js';
 import { adminRoutes } from './admin.js';
 import { sharedRoutes } from './shared.js';
 
@@ -73,6 +74,7 @@ export function createApp() {
   app.get('/sw.js', (_req, res) => { res.type('application/javascript').set({ 'Cache-Control': 'no-cache', 'Service-Worker-Allowed': '/' }).sendFile(path.join(publicDir, 'sw.js')); });
   app.get('/favicon.ico', (_req, res) => res.redirect(301, '/static/icons/favicon.svg'));
   app.get('/healthz', (_req, res) => res.json({ ok: true }));
+  app.use('/api', assistantApi());
   app.use(cookieParser());
   app.use(express.urlencoded({ extended: false, limit: '300kb' }));
   app.use(async (req, res, next) => {

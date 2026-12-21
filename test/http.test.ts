@@ -308,6 +308,33 @@ test('monthly management shows dues allocations and records a supplier payment o
   assert.match(await (await b.req(month)).text(), /רישום תשלום לספק/);
   assert.equal((await one(pool, 'SELECT count(*)::int n FROM expenses WHERE commitment_id=$1', [commitment.id])).n, 0);
 
+  const debtsUrl = '/api/debts';
+  const billsUrl = '/api/pending-invoices?month=2026-12';
+  const originalToken = config.assistantReadToken;
+  try {
+    config.assistantReadToken = '';
+    assert.equal((await b.req(debtsUrl)).status, 404);
+    config.assistantReadToken = 'example-test-token-for-read-only-access';
+    const headers = { authorization: `Bearer ${config.assistantReadToken}` };
+    assert.equal((await b.req(debtsUrl)).status, 401, 'an admin cookie cannot authenticate the integration');
+    assert.equal((await b.req(debtsUrl, { headers: { authorization: 'Bearer incorrect' } })).status, 401);
+    assert.equal((await b.req(debtsUrl, { headers, method: 'POST' })).status, 405);
+    assert.equal((await b.req(debtsUrl + '?month=2026-13', { headers })).status, 400);
+
+    const debts = await browser().req(debtsUrl, { headers });
+    assert.equal(debts.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await debts.json(), { month: '2026-12', asOf: '2026-12-20', currency: 'ILS', items: [
+      { apartmentNumber: '7', dueDate: '2026-12-10', dueAgorot: 10000, paidAgorot: 4000, remainingAgorot: 6000 },
+      { apartmentNumber: '78', dueDate: '2026-12-10', dueAgorot: 10000, paidAgorot: 0, remainingAgorot: 10000 },
+    ] });
+    const bills = await browser().req(billsUrl, { headers });
+    assert.deepEqual(await bills.json(), { month: '2026-12', asOf: '2026-12-20', currency: 'ILS', items: [
+      { supplier: 'ספק בדוי לדצמבר', category: 'חשמל', dueDate: '2026-12-22', amountAgorot: 12345 },
+    ] });
+  } finally {
+    config.assistantReadToken = originalToken;
+  }
+
   const draft = await (await b.req(`/admin/expenses?commitment=${commitment.id}`)).text();
   assert.match(draft, /name="supplier" required maxlength="80" value="ספק בדוי לדצמבר"/);
   const payment = new FormData();
