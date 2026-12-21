@@ -16,6 +16,7 @@ import { chargeDescription, page, html, raw, csrf, money, table, field, tag, opt
 import { action, setFlash, SESSION_COOKIE, cookieOpts } from './app.js';
 import { requireAdmin, actorOf, intParam } from './guards.js';
 import { planBlock } from './resident.js';
+import { monthlyRoutes } from './monthly.js';
 import { adminRoutes2 } from './admin2.js';
 import { debtRoutes } from './debts.js';
 
@@ -98,7 +99,7 @@ export function adminRoutes(app: Express) {
               return html`<div class="ccol"><div class="diff ${net > 0 ? 'pos' : net < 0 ? 'neg' : 'zero'}" title="הפרש: נגבה פחות הוצאות"><span class="long">${net > 0 ? '+' : net < 0 ? '−' : ''}${shekelsRound(Math.abs(net))}</span><span class="short">${net > 0 ? '+' : net < 0 ? '−' : ''}${Math.round(Math.abs(net) / 100)}</span></div>
                 <div class="bars">${bar(m.gross, 'inc', 'נגבה')}${bar(m.expenses, 'exp', 'הוצאות')}</div></div>`;
             })}</div>
-            <div class="chart-labels" style="--n:${series.length}">${series.map((m) => html`<span>${monthLabel(m.month, false)}</span>`)}</div>
+            <div class="chart-labels" style="--n:${series.length}">${series.map((m) => html`<a href="/admin/monthly?month=${m.month.slice(0, 7)}">${monthLabel(m.month, false)}</a>`)}</div>
             <div class="legend"><span>נגבה (ברוטו)</span><span class="exp">הוצאות</span><span class="dif">הפרש = נגבה פחות הוצאות</span></div>
             <div class="sr-only"><table><caption>גבייה, הוצאות והפרש</caption>${series.map((m) => html`<tr><th>${monthLabel(m.month)}</th><td>${(m.gross / 100).toFixed(2)}</td><td>${(m.expenses / 100).toFixed(2)}</td><td>${((m.gross - m.expenses) / 100).toFixed(2)}</td></tr>`)}</table></div></div>
         </div>
@@ -468,6 +469,7 @@ export function adminRoutes(app: Express) {
     setFlash(res, { ok: 'החיוב המיוחד נוצר' });
   }));
 
+  monthlyRoutes(app);
   adminRoutes2(app);
   debtRoutes(app);
 }

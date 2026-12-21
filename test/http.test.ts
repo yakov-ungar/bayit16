@@ -8,7 +8,7 @@ import { resetDb, closeDb, seedAdmin, mkApartment, mkResident, ADMIN, pool, q, o
 import { config } from '../src/lib/config.js';
 import { createApp } from '../src/web/app.js';
 import { processOutbox, setTransport } from '../src/services/mail.js';
-import { recordPayment, recordDebt } from '../src/services/ledger.js';
+import { createCharge, recordPayment, recordDebt } from '../src/services/ledger.js';
 import { createTicket, vote, createPoll, setPollStatus, saveDocument, saveExpense, archiveExpense } from '../src/services/community.js';
 import { hashPassword } from '../src/lib/passwords.js';
 import { newDoc, toBuffer } from '../src/lib/hebpdf.js';
@@ -275,4 +275,57 @@ test('debt management page lists who owes, what was paid on the plan and what is
 
   const { b: resident } = await residentLogin('משה כץ', '4');
   assert.notEqual((await resident.req('/admin/debts')).status, 200, 'residents cannot open the debt page');
+});
+
+
+test('monthly management shows dues allocations and records a supplier payment only once', async () => {
+  setToday('2026-12-20');
+  await q(pool, "DELETE FROM rate_events");
+  const b = browser();
+  assert.equal((await b.req('/admin/monthly')).headers.get('location'), '/admin/login');
+  await b.post('/admin/login', { email: 'admin@example.test', password: 'correct horse battery' }, '/admin/login');
+  const month = '/admin/monthly?month=2026-12';
+  const unpaid = await mkApartment('78', 'חודשי', { start: '2026-12-01' });
+  for (const [apartmentId, paid] of [[apt4, 10000], [apt7, 4000], [unpaid, 0]]) {
+    await tx(async (c) => {
+      const chargeId = await createCharge(c, ADMIN, {
+        apartmentId, kind: 'dues', period: '2026-12-01', description: 'דמי ועד', amount: 10000, dueDate: '2026-12-10',
+      });
+      if (paid) await recordPayment(c, ADMIN, { apartmentId, amount: paid, paymentDate: '2026-12-19', method: 'cash',
+        source: 'manual', allocations: [{ chargeId: chargeId!, amount: paid }] });
+    });
+  }
+  const initial = await (await b.req(month)).text();
+  assert.match(initial, /דצמבר \(12\) 2026/);
+  assert.match(initial, />שולם<\/span>/);
+  assert.match(initial, />שולם חלקית<\/span>/);
+  assert.match(initial, />טרם שולם<\/span>/);
+  const saved = await b.post('/admin/monthly/commitments', {
+    date: '2026-12-22', supplier: 'ספק בדוי לדצמבר', category: 'חשמל', amount: '123.45',
+  }, month);
+  assert.equal(saved.headers.get('location'), month + '#commitments');
+  const commitment = await one(pool, 'SELECT id FROM expense_commitments WHERE supplier=$1', ['ספק בדוי לדצמבר']);
+  assert.match(await (await b.req(month)).text(), /רישום תשלום לספק/);
+  assert.equal((await one(pool, 'SELECT count(*)::int n FROM expenses WHERE commitment_id=$1', [commitment.id])).n, 0);
+
+  const draft = await (await b.req(`/admin/expenses?commitment=${commitment.id}`)).text();
+  assert.match(draft, /name="supplier" required maxlength="80" value="ספק בדוי לדצמבר"/);
+  const payment = new FormData();
+  for (const [key, value] of Object.entries({
+    _csrf: /name="_csrf" value="([^"]+)"/.exec(draft)![1],
+    commitmentId: String(commitment.id), date: '2026-12-20', supplier: 'ספק בדוי לדצמבר', category: 'חשמל', amount: '121.00',
+  })) payment.set(key, value);
+  assert.equal((await b.req('/admin/expenses', { method: 'POST', body: payment })).headers.get('location'), month);
+  await b.req('/admin/expenses', { method: 'POST', body: payment });
+  const expenses = await q(pool, 'SELECT amount FROM expenses WHERE commitment_id=$1 AND archived_at IS NULL', [commitment.id]);
+  assert.deepEqual(expenses, [{ amount: 12100 }]);
+  const updated = await (await b.req(month)).text();
+  assert.match(updated, /ספק בדוי לדצמבר/);
+  assert.match(updated, /אין התחייבויות פתוחות לחודש שנבחר/);
+
+  setToday('2027-01-05');
+  const outstanding = await one(pool, "SELECT id FROM charges WHERE apartment_id=$1 AND kind='dues' AND period='2026-12-01'", [unpaid]);
+  await tx((c) => recordPayment(c, ADMIN, { apartmentId: unpaid, amount: 10000, paymentDate: '2027-01-05',
+    method: 'cash', source: 'manual', allocations: [{ chargeId: outstanding.id, amount: 10000 }] }));
+  assert.doesNotMatch(await (await b.req(month)).text(), />טרם שולם<\/span>/);
 });

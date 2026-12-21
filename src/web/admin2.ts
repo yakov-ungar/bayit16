@@ -249,6 +249,12 @@ export function adminRoutes2(app: Express) {
       const to = isIsoDate(req.query.to) ? req.query.to : monthEnd(today());
       const list = await q(pool, 'SELECT * FROM expenses WHERE archived_at IS NULL AND expense_date BETWEEN $1 AND $2 ORDER BY expense_date DESC, id DESC', [from, to]);
       const edit = intParam(req.query.edit) > 0 ? await one(pool, 'SELECT * FROM expenses WHERE id=$1 AND archived_at IS NULL', [intParam(req.query.edit)]) : null;
+      const commitmentId = intParam(req.query.commitment);
+      const commitment = !edit && commitmentId > 0 ? await one(pool, `SELECT c.* FROM expense_commitments c
+        WHERE c.id=$1 AND c.canceled_at IS NULL AND NOT EXISTS
+          (SELECT 1 FROM expenses e WHERE e.commitment_id=c.id AND e.archived_at IS NULL)`, [commitmentId]) : null;
+      if (!edit && commitmentId > 0 && !commitment) throw new UserError('ההתחייבות כבר שולמה או בוטלה', 404);
+      const draft = edit ?? commitment;
       const total = list.reduce((s, e) => s + Number(e.amount), 0);
       const byCat = new Map<string, number>(); for (const e of list) byCat.set(e.category, (byCat.get(e.category) || 0) + Number(e.amount));
       const y = today().slice(0, 4), m0 = monthStart(today()), pm = monthStart(new Date(Date.UTC(Number(y), Number(today().slice(5, 7)) - 2, 1)).toISOString().slice(0, 10));
@@ -260,17 +266,21 @@ export function adminRoutes2(app: Express) {
           ${table(['תאריך', 'ספק', 'קטגוריה', ['תיאור', 'opt'], ['סכום', 'num'], 'חשבונית', ''], list.map((e) => html`<tr><td>${fmtDate(e.expense_date)}</td><td><b>${e.supplier}</b></td><td>${e.category}</td><td>${e.description || ''}</td><td class="num">${money(e.amount)}</td>
             <td>${e.invoice_file_id ? html`<a class="btn small ghost" href="/files/${e.invoice_file_id}" target="_blank" rel="noopener">${icon('receipt')}<span>צפייה</span></a>` : tag('חסרה חשבונית', 'amber')}</td>
             <td><div class="actions"><a class="btn small" href="?edit=${e.id}&from=${from}&to=${to}#new">${icon('settings')}<span>עריכת הוצאה</span></a>${actionsMenu(html`<form method="post" action="/admin/expenses/${e.id}/archive" data-confirm="להסיר את ההוצאה מהרשימה? היא תישמר ביומן הפעולות.">${csrf(req)}<label class="field"><span class="label">סיבה</span><input name="reason" required value="נרשמה בטעות"></label><button class="danger">הסרת ההוצאה</button></form>`)}</div></td></tr>`), 'אין הוצאות בתקופה הזו')}</div>
-        <div class="card" id="new"><h2>${icon(edit ? 'settings' : 'plus')} ${edit ? 'עריכת הוצאה' : 'הוספת הוצאה'}</h2><form method="post" action="/admin/expenses${edit ? `/${edit.id}` : ''}" enctype="multipart/form-data" class="stack"><input type="hidden" name="_csrf" value="${req.session!.csrf}"><div class="fields">
-          ${field('תאריך', html`<input type="date" name="date" required value="${edit?.expense_date ?? today()}">`)}${field('ספק', html`<input name="supplier" required maxlength="80" value="${edit?.supplier ?? ''}" placeholder="למשל: חברת החשמל">`)}
-          ${field('קטגוריה', html`<select name="category">${options(EXPENSE_CATEGORIES.map((c) => [c, c]), edit?.category)}</select>`)}${field('סכום (₪)', html`<input name="amount" required inputmode="decimal" value="${edit ? (edit.amount / 100).toFixed(2) : ''}" placeholder="0.00">`)}</div>
-          ${field('תיאור (לא חובה)', html`<input name="description" maxlength="200" value="${edit?.description ?? ''}">`)}
+        <div class="card" id="new"><h2>${icon(edit ? 'settings' : 'plus')} ${edit ? 'עריכת הוצאה' : commitment ? 'רישום תשלום לספק' : 'הוספת הוצאה'}</h2><form method="post" action="/admin/expenses${edit ? `/${edit.id}` : ''}" enctype="multipart/form-data" class="stack"><input type="hidden" name="_csrf" value="${req.session!.csrf}">${commitment ? html`<input type="hidden" name="commitmentId" value="${commitment.id}">` : ''}<div class="fields">
+          ${field('תאריך', html`<input type="date" name="date" required value="${edit?.expense_date ?? today()}">`)}${field('ספק', html`<input name="supplier" required maxlength="80" value="${draft?.supplier ?? ''}" placeholder="למשל: חברת החשמל">`)}
+          ${field('קטגוריה', html`<select name="category">${options(EXPENSE_CATEGORIES.map((c) => [c, c]), draft?.category)}</select>`)}${field('סכום (₪)', html`<input name="amount" required inputmode="decimal" value="${draft ? (draft.amount / 100).toFixed(2) : ''}" placeholder="0.00">`)}</div>
+          ${field('תיאור (לא חובה)', html`<input name="description" maxlength="200" value="${draft?.description ?? ''}">`)}
           ${fileInput('invoice', { accept: 'application/pdf,image/*', label: edit?.invoice_file_id ? 'החלפת החשבונית (לא חובה)' : 'צירוף חשבונית', hint: 'PDF או צילום · עד 10MB' })}
           <div class="actions"><button class="primary">${icon('check')}<span>${edit ? 'שמירת השינויים' : 'הוספת ההוצאה'}</span></button>${edit ? html`<a class="btn" href="/admin/expenses">ביטול</a>` : ''}</div></form></div>`));
     } catch (e) { next(e); }
   });
   const expenseInput = (req: Request) => ({ date: reqDate(req.body.date), supplier: String(req.body.supplier || ''), category: String(req.body.category || ''), description: req.body.description, amount: shekels(req.body.amount),
     invoice: req.file ? { buffer: req.file.buffer, originalName: req.file.originalname } : null });
-  app.post('/admin/expenses', upload.single('invoice'), requireCsrf, action(async (req) => { await saveExpense(actorOf(req), expenseInput(req)); return '/admin/expenses'; }));
+  app.post('/admin/expenses', upload.single('invoice'), requireCsrf, action(async (req) => { const input = expenseInput(req);
+    const commitmentId = intParam(req.body.commitmentId);
+    if (commitmentId > 0 && input.date > today()) throw new UserError('תאריך תשלום בפועל אינו יכול להיות בעתיד');
+    await saveExpense(actorOf(req), { ...input, commitmentId: commitmentId > 0 ? commitmentId : undefined });
+    return commitmentId > 0 ? `/admin/monthly?month=${input.date.slice(0, 7)}` : '/admin/expenses'; }));
   app.post('/admin/expenses/:id', upload.single('invoice'), requireCsrf, action(async (req) => { await saveExpense(actorOf(req), { id: intParam(req.params.id), ...expenseInput(req) }); return '/admin/expenses'; }));
   app.post('/admin/expenses/:id/archive', action(async (req) => { await archiveExpense(actorOf(req), intParam(req.params.id), String(req.body.reason || '')); }));
 
