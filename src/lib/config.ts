@@ -14,6 +14,7 @@ const env = process.env;
 export type AppMode = 'production' | 'development' | 'demo' | 'test';
 
 export const config = {
+  assistantReadToken: env.ASSISTANT_READ_TOKEN || '',
   mode: (env.APP_MODE || 'development') as AppMode,
   port: Number(env.PORT || 3000),
   databaseUrl: env.DATABASE_URL || 'postgres://localhost:5432/bayit16',

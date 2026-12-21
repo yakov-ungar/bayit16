@@ -220,3 +220,16 @@ The real provider report contains real names and financial identifiers.
 4. **Email configuration:** the SMTP account, sender address and daily sending limit.
 5. **More provider samples:** a report with a **return or cancellation** row, one with a **special charge description** (for example an elevator payment), a multi-page report, and any other report version. The parser handles these layouts in synthetic tests, but the exact cell values (for example how "בוטל" or "חזר" are printed) still need confirming against real files.
 6. **The fee in the sample report:** the sample collects ₪220 and ₪170 per apartment, while the examples above use ₪100. Real tariffs per apartment need to be entered.
+
+## Contreal read-only integration
+
+Set `ASSISTANT_READ_TOKEN` in the deployment's protected `.env` to a dedicated random value (for example, generate it on the server with `openssl rand -hex 32`). Restart the web service with the updated environment. The routes are disabled without a token of at least 32 characters.
+
+In Contreal, save the token to its Secrets Vault and configure these HTTPS GET requests with the header `Authorization: Bearer <token>`.
+
+| Path | Result |
+|---|---|
+| `/api/debts?month=2026-12` | Apartments with all or part of the selected month's dues outstanding. Each item has `apartmentNumber`, `dueDate`, `dueAgorot`, `paidAgorot`, and `remainingAgorot`. |
+| `/api/pending-invoices?month=2026-12` | Unpaid supplier commitments due in the selected month. Each item has `supplier`, `category`, `dueDate`, and `amountAgorot`. |
+
+Omit `month` for the current month in Jerusalem. Both responses include `month`, `asOf`, `currency` (ILS), and an `items` array. Divide agorot by 100 to display shekels. This token authorizes only these reads. Rotate it by updating the deployment environment and Contreal's vault.
