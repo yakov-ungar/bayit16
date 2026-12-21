@@ -93,7 +93,7 @@ export async function saveDocument(actor: Actor, d: { id?: number; title: string
   return tx(async (c) => {
     const fileId = d.file ? await storeFile(c, { buffer: d.file.buffer, originalName: d.file.originalName, purpose: 'document', adminId: adminId(actor) }) : null;
     if (d.id) {
-      const r = await one(c, `UPDATE documents SET title=$2, category=$3, description=$4, file_id=COALESCE($5, file_id), updated_at=now() WHERE id=$1 AND archived_at IS NULL RETURNING id`, [d.id, d.title.trim(), d.category || 'כללי', d.description ?? null, fileId]);
+      const r = await one(c, `UPDATE documents SET title=$2, category=$3, description=CASE WHEN $6 THEN $4 ELSE description END, file_id=COALESCE($5, file_id), updated_at=now() WHERE id=$1 AND archived_at IS NULL RETURNING id`, [d.id, d.title.trim(), d.category || 'כללי', d.description || null, fileId, d.description !== undefined]);
       if (!r) throw new UserError('המסמך לא נמצא', 404);
       await audit(c, actor, fileId ? 'document.replace' : 'document.update', 'document', d.id, {});
       return d.id;

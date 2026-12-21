@@ -190,8 +190,10 @@ test('resident ticket with image → admin response → resident sees status; id
 
 test('documents and expenses CRUD with attachments; residents cannot see invoices', async () => {
   const pdf = await toBuffer(newDoc());
-  const did = await saveDocument(ADMIN, { title: 'תקנון', category: 'תקנון', file: { buffer: pdf, originalName: 't.pdf' } });
+  const did = await saveDocument(ADMIN, { title: 'תקנון', category: 'תקנון', description: 'תיאור קודם', file: { buffer: pdf, originalName: 't.pdf' } });
   await saveDocument(ADMIN, { id: did, title: 'תקנון מעודכן', category: 'תקנון', file: { buffer: pdf, originalName: 't2.pdf' } });
+  assert.equal((await one(pool, 'SELECT description FROM documents WHERE id=$1', [did])).description, 'תיאור קודם');
+  await saveDocument(ADMIN, { id: did, title: 'תקנון מעודכן', category: 'תקנון', description: 'תיאור מעודכן' });
   const eid = await saveExpense(ADMIN, { date: '2026-03-05', supplier: 'מעליות בדויות', category: 'שירות מעליות', amount: 35000, invoice: { buffer: pdf, originalName: 'inv.pdf' } });
   await saveExpense(ADMIN, { id: eid, date: '2026-03-06', supplier: 'מעליות בדויות', category: 'שירות מעליות', amount: 36000 });
   const e = await one(pool, 'SELECT * FROM expenses WHERE id=$1', [eid]);
@@ -201,7 +203,9 @@ test('documents and expenses CRUD with attachments; residents cannot see invoice
   const doc = await one(pool, 'SELECT file_id FROM documents WHERE id=$1', [did]);
   assert.equal((await b.req(`/files/${doc.file_id}`)).status, 200);
   assert.equal((await b.req(`/files/${e.invoice_file_id}`)).status, 404);
-  assert.match(await (await b.req('/docs')).text(), /תקנון מעודכן/);
+  const docs = await (await b.req('/docs')).text();
+  assert.match(docs, /תקנון מעודכן/);
+  assert.match(docs, /תיאור מעודכן/);
   await archiveExpense(ADMIN, eid, 'נרשם בטעות');
   assert.ok((await one(pool, 'SELECT archived_at FROM expenses WHERE id=$1', [eid])).archived_at);
 });
@@ -255,6 +259,20 @@ test('debt management page lists who owes, what was paid on the plan and what is
   assert.match(t, /דירה 77/);
   assert.match(t, /שולמו <b>2<\/b> מתוך <b>6<\/b> תשלומים/);
   assert.match(await (await b.req('/admin/debts?f=plan_late')).text(), /דירה 77|אין חייבים בסינון זה/);
+  const apartmentPage = `/admin/apartments/${apt}`;
+  assert.match(await (await b.req(`${apartmentPage}?editTerms=2026-01`)).text(), /name="month" value="2026-01"/);
+  await b.post(`${apartmentPage}/terms`, { month: '2026-01', fee: '120', dueDay: '12', mode: 'manual' }, apartmentPage);
+  assert.equal((await one(pool, 'SELECT monthly_fee FROM apartment_terms WHERE apartment_id=$1 AND effective_month=$2', [apt, '2026-01-01'])).monthly_fee, 12000);
+
+  await b.post(`${apartmentPage}/aliases`, { alias: 'משלם ישן' }, apartmentPage);
+  const alias = await one(pool, 'SELECT id FROM payer_aliases WHERE apartment_id=$1', [apt]);
+  await b.post(`/admin/aliases/${alias.id}/edit`, { alias: 'משלם מתוקן', note: 'תיקון שם' }, apartmentPage);
+  assert.equal((await one(pool, 'SELECT alias FROM payer_aliases WHERE id=$1', [alias.id])).alias, 'משלם מתוקן');
+
+  await b.post(`/admin/plans/${planId}/details`, { title: 'הסדר מתוקן', notes: 'הערת מנהל' }, apartmentPage);
+  assert.deepEqual(await one(pool, 'SELECT title, notes, original_principal, installments_count FROM debt_plans WHERE id=$1', [planId]),
+    { title: 'הסדר מתוקן', notes: 'הערת מנהל', original_principal: 60000, installments_count: 6 });
+
   const { b: resident } = await residentLogin('משה כץ', '4');
   assert.notEqual((await resident.req('/admin/debts')).status, 200, 'residents cannot open the debt page');
 });
