@@ -66,7 +66,7 @@ export function tag(text: string, color: 'green' | 'amber' | 'red' | 'violet' | 
 
 type NavItem = [href: string, label: string, icon: string];
 const ADMIN_NAV: [string, NavItem[]][] = [
-  ['ניהול שוטף', [['/admin', 'סקירה כללית', 'home'], ['/admin/apartments', 'דירות ודיירים', 'building'], ['/admin/debts', 'ניהול חובות', 'alert'], ['/admin/imports', 'התאמות וייבוא', 'import'],
+  ['ניהול שוטף', [['/admin', 'סקירה כללית', 'home'], ['/admin/monthly', 'ניהול חודשי', 'calendar'], ['/admin/apartments', 'דירות ודיירים', 'building'], ['/admin/debts', 'ניהול חובות', 'alert'], ['/admin/imports', 'התאמות וייבוא', 'import'],
     ['/admin/assessments', 'חיובים מיוחדים', 'tag'], ['/admin/receipts', 'קבלות', 'receipt'], ['/admin/expenses', 'הוצאות', 'wallet'],
     ['/admin/reminders', 'תזכורות', 'bell'], ['/admin/exports', 'דוחות Excel', 'sheet']]],
   ['קהילת הבניין', [['/admin/tickets', 'פניות ורעיונות', 'message'], ['/admin/polls', 'סקרים והצבעות', 'vote'], ['/admin/documents', 'מסמכים וקשר', 'folder']]],

@@ -122,11 +122,17 @@ export async function removeContact(actor: Actor, id: number) {
 
 // ------------------------------------------------------------------ expenses
 export const EXPENSE_CATEGORIES = ['חשמל', 'שירות מעליות', 'בדיקת מעלית שבת', 'ניקיון', 'גינון', 'תיקונים', 'ביטוח', 'מים', 'עמלות בנק וסליקה', 'אחר'];
-export async function saveExpense(actor: Actor, e: { id?: number; date: string; supplier: string; category: string; description?: string; amount: number; invoice?: { buffer: Buffer; originalName: string } | null }) {
+export async function saveExpense(actor: Actor, e: { id?: number; commitmentId?: number; date: string; supplier: string; category: string; description?: string; amount: number; invoice?: { buffer: Buffer; originalName: string } | null }) {
   if (!e.supplier.trim()) throw new UserError('יש לציין ספק');
   if (!EXPENSE_CATEGORIES.includes(e.category)) throw new UserError('קטגוריה לא תקינה');
   if (!(e.amount > 0)) throw new UserError('סכום לא תקין');
   return tx(async (c) => {
+    if (e.commitmentId) {
+      const commitment = await one(c, 'SELECT id FROM expense_commitments WHERE id=$1 AND canceled_at IS NULL FOR UPDATE', [e.commitmentId]);
+      if (!commitment || await one(c, 'SELECT id FROM expenses WHERE commitment_id=$1 AND archived_at IS NULL', [e.commitmentId])) {
+        throw new UserError('ההתחייבות כבר שולמה או בוטלה');
+      }
+    }
     const fileId = e.invoice ? await storeFile(c, { buffer: e.invoice.buffer, originalName: e.invoice.originalName, purpose: 'expense', adminId: adminId(actor) }) : null;
     if (e.id) {
       const r = await one(c, `UPDATE expenses SET expense_date=$2, supplier=$3, category=$4, description=$5, amount=$6, invoice_file_id=COALESCE($7, invoice_file_id), updated_at=now()
@@ -135,9 +141,9 @@ export async function saveExpense(actor: Actor, e: { id?: number; date: string; 
       await audit(c, actor, 'expense.update', 'expense', e.id, { amount: e.amount, date: e.date });
       return e.id;
     }
-    const r = await one<{ id: number }>(c, 'INSERT INTO expenses (expense_date, supplier, category, description, amount, invoice_file_id, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
-      [e.date, e.supplier.trim(), e.category, e.description ?? null, e.amount, fileId, adminId(actor)]);
-    await audit(c, actor, 'expense.create', 'expense', r!.id, { amount: e.amount, date: e.date });
+    const r = await one<{ id: number }>(c, 'INSERT INTO expenses (expense_date, supplier, category, description, amount, invoice_file_id, created_by, commitment_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',
+      [e.date, e.supplier.trim(), e.category, e.description ?? null, e.amount, fileId, adminId(actor), e.commitmentId ?? null]);
+    await audit(c, actor, 'expense.create', 'expense', r!.id, { amount: e.amount, date: e.date, commitmentId: e.commitmentId });
     return r!.id;
   });
 }
