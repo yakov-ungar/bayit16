@@ -1,5 +1,6 @@
 import type { Express } from 'express';
-import { fmtDate, isIsoDate, monthLabel, monthStart, today } from '../lib/clock.js';
+import { fmtDate, isIsoDate, monthEnd, monthLabel, monthStart, today } from '../lib/clock.js';
+import { pool, q } from '../lib/db.js';
 import { EXPENSE_CATEGORIES } from '../services/community.js';
 import { cancelCommitment, monthlyRecords, saveCommitment } from '../services/monthly.js';
 import { reqDate, shekels } from './admin.js';
@@ -14,7 +15,13 @@ export function monthlyRoutes(app: Express) {
       const month = isIsoDate(requested) ? requested : monthStart(today());
       const key = month.slice(0, 7);
       const url = `/admin/monthly?month=${key}`;
-      const { dues, expenses, commitments, asOf, end } = await monthlyRecords(month);
+      const [{ dues, expenses, commitments, asOf, end }, collections] = await Promise.all([
+        monthlyRecords(month),
+        q<{ id: number; number: string; family_name: string; amount: number }>(pool, `SELECT a.id, a.number, a.family_name, sum(p.amount)::bigint AS amount
+          FROM payments p JOIN apartments a ON a.id=p.apartment_id
+          WHERE p.payment_date BETWEEN $1 AND $2 AND p.status='active'
+          GROUP BY a.id ORDER BY length(a.number), a.number`, [month, monthEnd(month)]),
+      ]);
       const edit = commitments.find((item) => item.id === intParam(req.query.edit));
       const paid = dues.filter((r) => r.amount !== null && r.paid >= r.amount).length;
       const owing = dues.filter((r) => r.amount !== null && r.paid < r.amount).length;
@@ -37,7 +44,13 @@ export function monthlyRoutes(app: Express) {
             return html`<tr><td><a href="/admin/apartments/${r.id}">${r.number}</a></td><td>${r.family_name}</td><td>${fmtDate(r.due_date) || '—'}</td>
               <td class="num">${remaining === null ? '—' : money(r.amount)}</td><td class="num">${remaining === null ? '—' : money(r.paid)}</td>
               <td class="num">${remaining === null ? '—' : money(remaining)}</td><td>${status}</td></tr>`;
-          }), 'אין דירות לחודש שנבחר')}
+          }), 'אין חיובי ועד רשומים לחודש שנבחר')}
+        </section>
+        <section class="card"><h2>תקבולים לפי תאריך תשלום · ${money(total(collections))}</h2>
+          <p class="muted">כולל תשלומים שלא שויכו לדמי הוועד של החודש שנבחר.</p>
+          ${table(['דירה', 'משפחה', ['סכום שהתקבל', 'num']], collections.map((row) => html`<tr>
+            <td><a href="/admin/apartments/${row.id}#payments">${row.number}</a></td><td>${row.family_name}</td>
+            <td class="num">${money(row.amount)}</td></tr>`), 'אין תקבולים בחודש שנבחר')}
         </section>
         <section class="card"><div class="heading compact"><h2>הוצאות ששולמו</h2><a class="btn small" href="/admin/expenses?from=${month}&to=${end}#new">רישום הוצאה</a></div>
           ${table(['תאריך תשלום', 'ספק', 'קטגוריה', 'תיאור', ['סכום', 'num'], 'פעולות'], expenses.map((e) => html`<tr>

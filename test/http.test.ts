@@ -355,4 +355,12 @@ test('monthly management shows dues allocations and records a supplier payment o
   await tx((c) => recordPayment(c, ADMIN, { apartmentId: unpaid, amount: 10000, paymentDate: '2027-01-05',
     method: 'cash', source: 'manual', allocations: [{ chargeId: outstanding.id, amount: 10000 }] }));
   assert.doesNotMatch(await (await b.req(month)).text(), />טרם שולם<\/span>/);
+
+  await tx((c) => recordPayment(c, ADMIN, { apartmentId: unpaid, amount: 12345, paymentDate: '2026-11-18',
+    method: 'bank_transfer', source: 'manual' }));
+  const historic = await (await b.req('/admin/monthly?month=2026-11')).text();
+  assert.match(historic, /תקבולים לפי תאריך תשלום/);
+  assert.match(historic, /₪123\.45/);
+  assert.ok(historic.includes(`/admin/apartments/${unpaid}#payments`));
+
 });
